@@ -1,0 +1,59 @@
+# 打包桌面版：推上 v 開頭的標籤（例如 v1.0）就自動打包，放到 GitHub 的 Releases。
+# 也可以在 GitHub 網頁的 Actions →「打包桌面版」→ Run workflow 手動執行（結果在該次執行的 Artifacts）。
+name: 打包桌面版
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write  # 建立 Release 用
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows
+          - os: macos-latest  # Apple 晶片（M1 以後）；舊的 Intel Mac 請用網頁版
+            label: Mac
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: 安裝套件
+        run: pip install -r requirements.txt pyinstaller==6.22.3
+
+      - name: 打包（Windows）
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "五線譜加簡譜" app_gui.py
+          Compress-Archive -Path "dist/五線譜加簡譜.exe" -DestinationPath "五線譜加簡譜-Windows.zip"
+
+      - name: 打包（Mac）
+        if: runner.os == 'macOS'
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" app_gui.py
+          ditto -c -k --keepParent "dist/五線譜加簡譜.app" "五線譜加簡譜-Mac.zip"
+
+      - name: 自我檢查（標一份測試譜）
+        shell: bash
+        run: python tests/selftest.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: 五線譜加簡譜-${{ matrix.label }}
+          path: 五線譜加簡譜-${{ matrix.label }}.zip
+
+      - name: 放到 Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: 五線譜加簡譜-${{ matrix.label }}.zip

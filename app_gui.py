@@ -1,0 +1,175 @@
+"""五線譜加簡譜：桌面版視窗（Windows、Mac 共用）。
+
+打包成 exe／app 後，使用者點兩下開啟，按「選擇 PDF 檔」就好。
+也可以把 PDF 拖到程式圖示上開啟（Windows）。
+"""
+import os
+import queue
+import subprocess
+import sys
+import threading
+import tkinter as tk
+from tkinter import filedialog, font as tkfont, messagebox
+
+import staff2jianpu
+
+APP_TITLE = "五線譜加簡譜"
+
+
+def output_path(pdf):
+    """同一個資料夾、檔名加「-簡譜」；已經有同名檔案就加 (2)、(3)…，不覆蓋。"""
+    base = os.path.splitext(pdf)[0] + "-簡譜"
+    out = base + ".pdf"
+    k = 2
+    while os.path.exists(out):
+        out = f"{base} ({k}).pdf"
+        k += 1
+    return out
+
+
+def open_path(path):
+    if sys.platform == "win32":
+        os.startfile(path)
+    elif sys.platform == "darwin":
+        subprocess.run(["open", path], check=False)
+    else:
+        subprocess.run(["xdg-open", path], check=False)
+
+
+class App:
+    def __init__(self, root, first_file=None):
+        self.root = root
+        self.q = queue.Queue()
+        self.result_file = None
+        root.title(APP_TITLE)
+        root.geometry("640x680")
+        root.minsize(480, 420)
+
+        family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
+        if family:
+            for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
+                tkfont.nametofont(name).configure(family=family)
+        big = tkfont.Font(family=family, size=18)
+        mid = tkfont.Font(family=family, size=14)
+
+        frame = tk.Frame(root, padx=24, pady=18)
+        frame.pack(fill="both", expand=True)
+        tk.Label(frame, text=APP_TITLE, font=tkfont.Font(family=family, size=22, weight="bold")).pack(anchor="w")
+        tk.Label(frame, text="選一個打譜軟體匯出的 PDF，\n在人聲的五線譜上下標出彩色簡譜數字。",
+                 font=mid, justify="left", fg="#444").pack(anchor="w", pady=(4, 14))
+
+        self.btn = tk.Button(frame, text="選擇 PDF 檔", font=big, bg="#1a5fd0", fg="white",
+                             activebackground="#164fb0", activeforeground="white",
+                             relief="flat", padx=20, pady=10, command=self.choose)
+        self.btn.pack(fill="x")
+
+        self.dots = tk.BooleanVar(value=True)
+        self.blank = tk.BooleanVar(value=True)
+        tk.Checkbutton(frame, text="加高低音點", variable=self.dots, font=mid).pack(anchor="w", pady=(12, 0))
+        tk.Checkbutton(frame, text="轉調的小節和前一小節留白（自己手寫）", variable=self.blank,
+                       font=mid).pack(anchor="w")
+
+        self.status = tk.Label(frame, text="", font=mid, justify="left", anchor="w")
+        self.status.pack(fill="x", pady=(14, 4))
+        frame.bind("<Configure>", lambda e: self.status.configure(wraplength=max(e.width - 10, 200)))
+
+        # 按鈕放在詳細紀錄上面，視窗小的時候也不會被擠出畫面
+        row = tk.Frame(frame)
+        row.pack(fill="x", pady=(4, 10))
+        self.open_btn = tk.Button(row, text="打開結果", font=mid, state="disabled", padx=14, pady=6,
+                                  command=lambda: open_path(self.result_file))
+        self.open_btn.pack(side="left")
+        self.folder_btn = tk.Button(row, text="打開所在資料夾", font=mid, state="disabled", padx=14, pady=6,
+                                    command=lambda: open_path(os.path.dirname(self.result_file)))
+        self.folder_btn.pack(side="left", padx=(10, 0))
+
+        tk.Label(frame, text="詳細紀錄", font=tkfont.Font(family=family, size=11), fg="#777").pack(anchor="w")
+        self.log = tk.Text(frame, height=6, font=tkfont.Font(family=family, size=11),
+                           relief="flat", bg="#f4f4f4", fg="#555", wrap="word", state="disabled")
+        self.log.pack(fill="both", expand=True)
+
+        root.after(100, self.poll)
+        if first_file:
+            root.after(300, lambda: self.start(first_file))
+
+    def choose(self):
+        path = filedialog.askopenfilename(title="選擇五線譜 PDF", filetypes=[("PDF 檔", "*.pdf")])
+        if path:
+            self.start(path)
+
+    def write_log(self, text):
+        self.log.configure(state="normal")
+        self.log.insert("end", text + "\n")
+        self.log.see("end")
+        self.log.configure(state="disabled")
+
+    def start(self, path):
+        self.btn.configure(state="disabled")
+        self.open_btn.configure(state="disabled")
+        self.folder_btn.configure(state="disabled")
+        self.log.configure(state="normal")
+        self.log.delete("1.0", "end")
+        self.log.configure(state="disabled")
+        self.status.configure(text=f"處理中：{os.path.basename(path)}", fg="black")
+        out = output_path(path)
+        threading.Thread(target=self.work, args=(path, out), daemon=True).start()
+
+    def work(self, path, out):
+        try:
+            result = staff2jianpu.annotate(
+                path, out, no_dots=not self.dots.get(), blank_key_change=self.blank.get(),
+                log=lambda t: self.q.put(("log", t)),
+                progress=lambda f, t: self.q.put(("progress", f"{t}（{int(f * 100)}%）")))
+            self.q.put(("done", (out, result)))
+        except Exception as e:  # 壞掉的 PDF、加密的 PDF、檔案被別的程式開著…
+            self.q.put(("error", f"{type(e).__name__}: {e}"))
+
+    def poll(self):
+        try:
+            while True:
+                kind, data = self.q.get_nowait()
+                if kind == "log":
+                    self.write_log(data)
+                elif kind == "progress":
+                    self.status.configure(text=data)
+                elif kind == "done":
+                    self.finish(*data)
+                elif kind == "error":
+                    self.btn.configure(state="normal")
+                    self.status.configure(text="沒有成功", fg="#c00")
+                    messagebox.showerror(APP_TITLE, f"處理失敗：\n{data}")
+        except queue.Empty:
+            pass
+        self.root.after(100, self.poll)
+
+    def finish(self, out, result):
+        self.btn.configure(state="normal")
+        problem = staff2jianpu.problem_message(result)
+        if problem:
+            try:
+                os.remove(out)  # 沒標出東西的檔案不留
+            except OSError:
+                pass
+            self.status.configure(text="沒有標出簡譜", fg="#c00")
+            messagebox.showwarning(APP_TITLE, problem)
+            return
+        self.result_file = out
+        lines = [f"完成！標了 {result['numbers']} 個數字。", f"存成：{os.path.basename(out)}"]
+        hand = [k for k in result["key_changes"] if k["notes"] > 0]  # 兩小節都是休止符的不用補
+        if hand and result["blank_key_change"]:
+            lines.append("轉調留白、要自己手寫：")
+            lines += [f"　第 {k['before']}–{k['at']} 小節（第 {k['page']} 頁）" for k in hand]
+        self.status.configure(text="\n".join(lines), fg="#0a7a2f")
+        self.open_btn.configure(state="normal")
+        self.folder_btn.configure(state="normal")
+
+
+def main():
+    first = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].lower().endswith(".pdf") else None
+    root = tk.Tk()
+    App(root, first)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

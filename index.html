@@ -95,7 +95,7 @@
   </details>
 
   <p class="note">檔案不會上傳，全部在你自己的手機或電腦裡處理。<br>
-  只能用打譜軟體直接匯出的 PDF；掃描或拍照的譜沒辦法。</p>
+  請用正式版的 PDF；掃描或拍照的譜沒辦法。</p>
 </main>
 
 <dialog id="alert">
@@ -147,7 +147,7 @@
 
   // 選檔時先看檔案開頭：不是 PDF 就直接提示，不用先下載讀譜程式。
   // staff2jianpu.py 的 open_pdf() 也有一樣的檢查，訊息要一起改
-  const SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。";
+  const SCORE_PDF_ONLY = "請用正式版的 PDF；掃描或拍照的譜沒辦法。";
   async function notPdf(file) {
     const b = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
     for (let i = 0; i + 3 < b.length; i++) {
@@ -157,7 +157,7 @@
       (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||                  // JPG
       (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47);   // PNG
     return image ? "這是照片或圖片，不是 PDF。\n" + SCORE_PDF_ONLY
-                 : "這個檔案不是 PDF。\n請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。";
+                 : "這個檔案不是 PDF。\n請用正式版的 PDF（檔名結尾是 .pdf）。";
   }
 
   function startWorker() {

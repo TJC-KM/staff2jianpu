@@ -807,7 +807,9 @@ def choose_vocal(pages, vocal_override):
     return f"依歌詞位置：{desc}" if desc else "找不到有歌詞的譜表"
 
 
-SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。"
+# 給使用者看的提示不用「打譜軟體」「匯出」這類詞，長輩看不懂（2026-12-03 使用者要求）。
+# 「正式版的 PDF」= 打譜軟體直接存出來的 PDF（音符有座標資料）
+SCORE_PDF_ONLY = "請用正式版的 PDF；掃描或拍照的譜沒辦法。"
 
 
 def open_pdf(path):
@@ -821,7 +823,7 @@ def open_pdf(path):
     if b"%PDF" not in head:
         if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n" or head[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
             return None, "\n".join(["這是照片或圖片，不是 PDF。", SCORE_PDF_ONLY])
-        return None, "\n".join(["這個檔案不是 PDF。", "請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。"])
+        return None, "\n".join(["這個檔案不是 PDF。", "請用正式版的 PDF（檔名結尾是 .pdf）。"])
     broken = "\n".join(["這個 PDF 壞掉了，打不開。", "請重新匯出或重新下載一次。"])
     try:
         doc = fitz.open(path)
@@ -996,12 +998,11 @@ def problem_message(result):
         return result["problem"]
     if result["staves"] == 0:
         if result.get("images"):
-            return "\n".join(["這份 PDF 是掃描或拍照的譜（整頁是圖片），沒有音符資料，沒辦法標。",
-                              "請找原始的打譜檔（Finale、MuseScore 等）重新匯出 PDF。"])
+            return "\n".join(["這份 PDF 是掃描或拍照的譜，沒辦法標。", "請用正式版的 PDF。"])
         return "\n".join(["這個 PDF 裡找不到五線譜。", SCORE_PDF_ONLY])
-    if not result["fonts"]:
+    if not result["fonts"]:  # 找到譜表、沒有認得的音樂字型：掃描的譜，或還不支援的打譜軟體
         return "\n".join(["找到五線譜，但讀不到音符。",
-                          "可能是掃描的譜，或是用了還不支援的打譜軟體字型。"])
+                          "可能是掃描的譜，或是這份譜的格式還不支援，請把譜傳給維護的人看看。"])
     if result["numbers"] == 0:
         return "讀到音符，但沒有標出任何數字，請把這份譜傳給維護的人看看。"
     return None

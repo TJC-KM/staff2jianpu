@@ -39,13 +39,13 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           pyinstaller --noconfirm --onefile --windowed --name "五線譜加簡譜" app_gui.py
-          Compress-Archive -Path "dist/五線譜加簡譜.exe" -DestinationPath "五線譜加簡譜-Windows.zip"
+          Compress-Archive -Path "dist/五線譜加簡譜.exe" -DestinationPath "jianpu-Windows.zip"
 
       - name: 打包（Mac）
         if: runner.os == 'macOS'
         run: |
           pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" app_gui.py
-          ditto -c -k --keepParent "dist/五線譜加簡譜.app" "五線譜加簡譜-Mac.zip"
+          ditto -c -k --keepParent "dist/五線譜加簡譜.app" "jianpu-Mac.zip"
 
       - name: 自我檢查（標一份測試譜）
         shell: bash
@@ -54,10 +54,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: 五線譜加簡譜-${{ matrix.label }}
-          path: 五線譜加簡譜-${{ matrix.label }}.zip
+          path: jianpu-${{ matrix.label }}.zip
 
+      # 下載檔的檔名只能用英文：GitHub 會把中文字刪掉（v1.0 曾變成「-Windows.zip」）。
+      # zip 裡面的程式名稱照樣是中文，解壓縮後看得到「五線譜加簡譜」
       - name: 放到 Releases
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: 五線譜加簡譜-${{ matrix.label }}.zip
+          files: jianpu-${{ matrix.label }}.zip
+          body: |
+            Windows 電腦：下載 jianpu-Windows.zip，解壓縮後點兩下「五線譜加簡譜.exe」
+            Mac（Apple 晶片，M1 以後）：下載 jianpu-Mac.zip，解壓縮後點兩下「五線譜加簡譜」
+            不想安裝的話，直接用網頁版：https://jianpu.liming-tjc.org/
+            第一次開被系統擋住的處理方法，請看說明：https://github.com/TJC-KM/staff2jianpu#readme

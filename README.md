@@ -20,8 +20,10 @@
 | 版本 | 適合 | 怎麼開 |
 |---|---|---|
 | 網頁版 | 手機、平板、任何電腦（包括 Mac） | 打開 https://jianpu.liming-tjc.org/ |
-| Windows 版 | Windows 電腦，不想每次連網 | 從 [Releases](https://github.com/TJC-KM/staff2jianpu/releases) 下載 `五線譜加簡譜-Windows.zip`，解壓縮後點兩下 `五線譜加簡譜.exe` |
-| Mac 版 | Apple 晶片（M1 以後）的 Mac | 從 [Releases](https://github.com/TJC-KM/staff2jianpu/releases) 下載 `五線譜加簡譜-Mac.zip`，解壓縮後點兩下 `五線譜加簡譜` |
+| Windows 版 | Windows 電腦，不想每次連網 | 下載 [jianpu-Windows.zip](https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Windows.zip)，解壓縮後點兩下 `五線譜加簡譜.exe` |
+| Mac 版 | Apple 晶片（M1 以後）的 Mac | 下載 [jianpu-Mac.zip](https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Mac.zip)，解壓縮後點兩下 `五線譜加簡譜` |
+
+下載連結永遠是最新版。所有版本列在 [Releases](https://github.com/TJC-KM/staff2jianpu/releases)。下載檔的檔名是英文（GitHub 不收中文檔名），解壓縮後的程式名稱是中文。
 
 步驟都一樣：按「選擇 PDF 檔」→ 等幾秒 → 網頁版按「下載標好的譜」；桌面版會在原檔旁邊存一份「原檔名-簡譜.pdf」（已經有同名檔案就加 (2)、(3)，不會蓋掉舊的）。
 

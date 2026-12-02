@@ -807,19 +807,53 @@ def choose_vocal(pages, vocal_override):
     return f"依歌詞位置：{desc}" if desc else "找不到有歌詞的譜表"
 
 
+SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。"
+
+
+def open_pdf(path):
+    """打開 PDF；不是 PDF、壞掉、有密碼時回傳 (None, 給使用者看的原因)。
+    網頁版 index.html 選檔時也先檢查一次開頭（不用先下載讀譜程式），訊息要一起改。"""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(1024)
+    except OSError as e:
+        return None, f"打不開這個檔案：{e.strerror or e}"
+    if b"%PDF" not in head:
+        if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n" or head[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
+            return None, "\n".join(["這是照片或圖片，不是 PDF。", SCORE_PDF_ONLY])
+        return None, "\n".join(["這個檔案不是 PDF。", "請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。"])
+    broken = "\n".join(["這個 PDF 壞掉了，打不開。", "請重新匯出或重新下載一次。"])
+    try:
+        doc = fitz.open(path)
+    except Exception:
+        return None, broken
+    if doc.needs_pass:
+        return None, "\n".join(["這個 PDF 有設密碼，打不開。", "請匯出一份沒有密碼的 PDF。"])
+    if doc.page_count == 0:  # 下載到一半的檔案修復後常常一頁都沒有
+        return None, broken
+    return doc, None
+
+
 def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
              blank_key_change=True, debug=False, log=print, progress=None):
     """主功能：讀 pdf_in、標上簡譜、存到 pdf_out。回傳摘要（給網頁或視窗程式顯示用）。
+    檔案有問題（不是 PDF、壞掉、有密碼）時不存檔，原因放在回傳的 problem。
 
     log(文字)：一行訊息；progress(0～1, 文字)：進度（網頁、視窗程式顯示用，可省略）。"""
     def prog(frac, text):
         if progress:
             progress(frac, text)
 
-    doc = fitz.open(pdf_in)
+    doc, problem = open_pdf(pdf_in)
+    if problem:
+        log(problem)
+        return dict(numbers=0, vocal="", fonts=[], staves=0, images=0, blank_key_change=blank_key_change,
+                    key_changes=[], problem=problem)
     pages = []
+    image_pages = 0
     for i, page in enumerate(doc):
         prog(0.5 * i / len(doc), f"讀譜：第 {i + 1}／{len(doc)} 頁")
+        image_pages += bool(page.get_images())
         drawings = page.get_drawings()
         raw = page.get_text("rawdict")
         staves = find_staves(drawings)
@@ -949,7 +983,8 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     prog(1.0, "完成")
     log(f"完成：{total} 個數字 → {pdf_out}")
     return dict(numbers=total, vocal=vocal_desc, fonts=sorted(fonts_seen),
-                staves=sum(len(p["staves"]) for p in pages), blank_key_change=blank_key_change,
+                staves=sum(len(p["staves"]) for p in pages), images=image_pages,
+                blank_key_change=blank_key_change,
                 key_changes=[dict(before=a, at=b, page=pg, notes=cnt,
                                   from_key=KEY_NAMES.get(k0, k0), to_key=KEY_NAMES.get(k1, k1))
                              for a, b, k0, k1, pg, cnt in blanks_report])
@@ -957,9 +992,13 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
 
 def problem_message(result):
     """標不出數字時，給使用者看的原因（沒問題回傳 None）。"""
+    if result.get("problem"):
+        return result["problem"]
     if result["staves"] == 0:
-        return "\n".join(["這個 PDF 裡找不到五線譜。",
-                          "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。"])
+        if result.get("images"):
+            return "\n".join(["這份 PDF 是掃描或拍照的譜（整頁是圖片），沒有音符資料，沒辦法標。",
+                              "請找原始的打譜檔（Finale、MuseScore 等）重新匯出 PDF。"])
+        return "\n".join(["這個 PDF 裡找不到五線譜。", SCORE_PDF_ONLY])
     if not result["fonts"]:
         return "\n".join(["找到五線譜，但讀不到音符。",
                           "可能是掃描的譜，或是用了還不支援的打譜軟體字型。"])
@@ -980,8 +1019,12 @@ def main():
     args = ap.parse_args()
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
     out = args.out or args.pdf.rsplit(".", 1)[0] + "-簡譜.pdf"
-    annotate(args.pdf, out, size=args.size, no_dots=args.no_dots, vocal_override=vocal,
-             blank_key_change=not args.keep_key_change, debug=args.debug)
+    r = annotate(args.pdf, out, size=args.size, no_dots=args.no_dots, vocal_override=vocal,
+                 blank_key_change=not args.keep_key_change, debug=args.debug)
+    msg = problem_message(r)
+    if msg and not r.get("problem"):  # problem 在 annotate 裡已經印過
+        print(msg)
+    return 1 if msg else 0
 
 
 if __name__ == "__main__":

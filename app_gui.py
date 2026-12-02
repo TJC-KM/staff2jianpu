@@ -143,7 +143,8 @@ class App:
                 elif kind == "error":
                     self.btn.configure(state="normal")
                     self.status.configure(text="沒有成功", fg="#c00")
-                    messagebox.showerror(APP_TITLE, f"處理失敗：\n{data}")
+                    messagebox.showerror(APP_TITLE, "處理失敗，請把這份譜傳給維護的人看看。\n\n"
+                                         f"（給維護的人看的訊息：{data}）")
         except queue.Empty:
             pass
         self.root.after(100, self.poll)
@@ -171,7 +172,8 @@ class App:
 
 
 def main():
-    first = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].lower().endswith(".pdf") else None
+    # 拖到圖示上的檔案不管副檔名都收，不是 PDF 的由 annotate() 檢查、跳提示
+    first = sys.argv[1] if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
     root = tk.Tk()
     App(root, first)
     root.mainloop()

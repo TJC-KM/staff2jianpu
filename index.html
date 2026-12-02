@@ -9,6 +9,10 @@
 <meta property="og:description" content="選一份打譜軟體匯出的 PDF，自動在人聲五線譜的上下方標出彩色簡譜數字。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://tjc-km.github.io/staff2jianpu/">
+<!-- LINE 預覽卡片的圖（tools/og_image.py 產生）。換網域時 og:url、og:image 都要改 -->
+<meta property="og:image" content="https://tjc-km.github.io/staff2jianpu/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
 <style>
   :root {
     --bg: #fafafa; --card: #fff; --text: #1a1a1a; --muted: #555; --line: #ddd;
@@ -46,6 +50,12 @@
   details { margin-top: 20px; color: var(--muted); font-size: 15px; }
   pre { white-space: pre-wrap; background: #f0f0f0; border-radius: 8px; padding: 10px; font-size: 14px; }
   .note { color: var(--muted); font-size: 15px; margin-top: 24px; }
+  dialog {
+    border: 0; border-radius: 14px; padding: 22px 20px 18px; width: min(92vw, 480px);
+    font-size: 20px; line-height: 1.6; color: var(--text);
+  }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  #alert-text { margin: 0 0 18px; white-space: pre-line; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -77,7 +87,7 @@
 
   <div id="result" hidden></div>
   <a class="big-btn green" id="download" hidden>下載標好的譜</a>
-  <button class="big-btn" id="share" hidden>分享</button>
+  <button class="big-btn" id="share" hidden>分享這份譜</button>
 
   <details>
     <summary>詳細紀錄</summary>
@@ -88,6 +98,12 @@
   只能用打譜軟體直接匯出的 PDF；掃描或拍照的譜沒辦法。</p>
 </main>
 
+<dialog id="alert">
+  <p id="alert-text"></p>
+  <button class="big-btn" id="alert-ok">知道了</button>
+</dialog>
+
+<script src="share-link.js" data-title="五線譜加簡譜" data-emoji="🎵"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   // 讀譜程式（約 25 MB）等使用者選了檔案才開始下載，打開網頁時不下載
@@ -105,6 +121,43 @@
 
   function setPick(enabled) {
     $("pick").setAttribute("aria-disabled", enabled ? "false" : "true");
+  }
+
+  // 跳出大字提示框（舊的瀏覽器沒有 <dialog> 就用 alert）
+  function showAlert(text) {
+    const d = $("alert");
+    if (typeof d.showModal !== "function") { alert(text); return; }
+    $("alert-text").textContent = text;
+    d.showModal();
+  }
+  $("alert-ok").addEventListener("click", () => $("alert").close());
+
+  // 標不出來：畫面上留紅字，同時跳提示框
+  function showProblem(text) {
+    busy = false;
+    setPick(true);
+    $("bar").hidden = true;
+    $("download").hidden = true;
+    $("share").hidden = true;
+    setState("沒有標出簡譜", "bad");
+    $("result").hidden = false;
+    $("result").innerHTML = '<p class="bad">' + esc(text) + "</p>";
+    showAlert(text);
+  }
+
+  // 選檔時先看檔案開頭：不是 PDF 就直接提示，不用先下載讀譜程式。
+  // staff2jianpu.py 的 open_pdf() 也有一樣的檢查，訊息要一起改
+  const SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。";
+  async function notPdf(file) {
+    const b = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
+    for (let i = 0; i + 3 < b.length; i++) {
+      if (b[i] === 0x25 && b[i + 1] === 0x50 && b[i + 2] === 0x44 && b[i + 3] === 0x46) return null; // %PDF
+    }
+    const image = /^image\//.test(file.type) ||
+      (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||                  // JPG
+      (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47);   // PNG
+    return image ? "這是照片或圖片，不是 PDF。\n" + SCORE_PDF_ONLY
+                 : "這個檔案不是 PDF。\n請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。";
   }
 
   function startWorker() {
@@ -129,21 +182,22 @@
     } else if (m.type === "done") {
       finish(m.result, m.bytes);
     } else if (m.type === "error") {
-      busy = false;
-      if (!ready) { worker.terminate(); worker = null; waiting = null; } // 載入失敗：下次選檔重新下載
-      setPick(true);
-      $("bar").hidden = true;
-      setState("沒有成功", "bad");
-      $("result").hidden = false;
-      $("result").innerHTML = '<p class="bad">' + esc(m.text) + "</p>";
-      log(m.text);
+      log(m.text); // 給維護的人看的原始訊息放在「詳細紀錄」
+      if (!ready) {
+        worker.terminate(); worker = null; waiting = null; // 載入失敗：下次選檔重新下載
+        showProblem("讀譜程式下載失敗。\n請確認網路連線，再選一次檔案。");
+      } else {
+        showProblem("處理失敗，請把這份譜傳給維護的人看看。");
+      }
     }
   }
 
-  $("file").addEventListener("change", (e) => {
+  $("file").addEventListener("change", async (e) => {
     const f = e.target.files[0];
     e.target.value = ""; // 同一個檔案再選一次也會觸發
-    if (!f) return;
+    if (!f || busy || waiting) return;
+    const bad = await notPdf(f);
+    if (bad) { showProblem(bad); return; }
     if (!ready) {
       waiting = f;
       setPick(false);
@@ -179,8 +233,7 @@
     $("bar").hidden = true;
     $("result").hidden = false;
     if (r.problem) {
-      setState("沒有標出簡譜", "bad");
-      $("result").innerHTML = '<p class="bad">' + esc(r.problem) + "</p>";
+      showProblem(r.problem);
       return;
     }
     setState("");

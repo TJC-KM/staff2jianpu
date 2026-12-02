@@ -10,6 +10,9 @@ on:
 permissions:
   contents: write  # 建立 Release 用
 
+env:
+  PYTHONUTF8: "1"  # GitHub 的 Windows 主機預設編碼不支援中文，印中文會失敗
+
 jobs:
   build:
     strategy:
@@ -21,6 +24,7 @@ jobs:
           - os: macos-latest  # Apple 晶片（M1 以後）；舊的 Intel Mac 請用網頁版
             label: Mac
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 

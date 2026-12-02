@@ -7,7 +7,7 @@
 掃描檔（圖片）沒有這些資訊，不支援。
 
 用法：
-    python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 7] [--no-dots] [--vocal 1,2]
+    python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--vocal 1,2]
                            [--keep-key-change] [--debug]
 
 規則：
@@ -642,42 +642,48 @@ def layout(size, deg, rel, octv):
     return digit, w, cap, dot_r, abs(octv) * dot_r * 2.8, acc, acc_size, acc_w
 
 
-def candidates(st, n, side, size, deg, rel, octv, max_off):
-    """由靠近音符往外，產生 (base, rect)。"""
+GAP = 1.6  # 數字（或夾在數字和譜表中間的高低音點）跟五線譜、符頭的距離
+
+
+def inner_dots(side, octv):
+    """夾在數字和譜表中間的點數：寫在上方的低音點、寫在下方的高音點。"""
+    return max(-octv, 0) if side == "up" else max(octv, 0)
+
+
+def own_base(st, n, side, size, octv):
+    """不碰到譜表和自己符頭時，數字最靠近譜表的基準線（字的底部）。"""
+    digit, w, cap, dot_r, dot_room, *_ = layout(size, 1, 0, inner_dots(side, octv))
+    if side == "up":
+        return min(st.top, n.y - st.sp / 2) - GAP - dot_room
+    return max(st.bottom, n.y + st.sp / 2) + GAP + dot_room + cap
+
+
+def number_rect(n, size, deg, rel, octv, base):
     digit, w, cap, dot_r, dot_room, acc, acc_size, acc_w = layout(size, deg, rel, octv)
     x = n.cx - w / 2
-    note_top, note_bot = n.y - st.sp / 2, n.y + st.sp / 2
+    top = base - cap - (dot_room if octv > 0 else 0)
+    bot = base + (dot_room if octv < 0 else 0)
+    return (x - acc_w + 0.35, top - 0.25, x + w - 0.35, bot + 0.25)
+
+
+def free_base(ink, st, n, side, size, deg, rel, octv):
+    """這個數字自己最靠近譜表、又不碰到任何東西（符頭、符桿、符槓、連結線…）的基準線。
+    往外找到 2.5 線距都沒有空位就回傳 None（再遠就會跑到歌詞另一邊，看起來像別的聲部）。"""
+    sign = -1 if side == "up" else 1
+    b0 = own_base(st, n, side, size, octv)
     k = 0
-    while 0.25 * k <= max_off:
-        off = 0.25 * k
-        if side == "up":
-            base = min(st.top, note_top) - 0.9 - off - (dot_room if octv < 0 else 0)
-        else:
-            base = max(st.bottom, note_bot) + 0.9 + off + cap + (dot_room if octv > 0 else 0)
-        top = base - cap - (dot_room if octv > 0 else 0)
-        bot = base + (dot_room if octv < 0 else 0)
-        yield off, base, (x - acc_w + 0.35, top - 0.25, x + w - 0.35, bot + 0.25)
+    while 0.25 * k <= st.sp * 2.5:
+        b = b0 + sign * 0.25 * k
+        if ink.ink(number_rect(n, size, deg, rel, octv, b)) == 0:
+            return b
         k += 1
+    return None
 
 
-def draw_number(shape, ink, st, n, side, deg, rel, octv, color, size):
-    """shape = page.new_shape()：整頁畫完才一次寫進 PDF。
-    每個數字各自呼叫 page.insert_text() 會每次重新整理整頁內容，數字一多就很慢。"""
-    # 先找完全不碰到墨跡的位置（最多往外 2.5 線距）；找不到就縮小字再找；再不行取碰最少的
-    best = None
-    for sz in (size, size * 0.82):
-        for off, base, rect in candidates(st, n, side, sz, deg, rel, octv, st.sp * 2.5):
-            cost = ink.ink(rect) * 4 + off  # 碰到墨跡比離遠一點更糟
-            if best is None or cost < best[0]:
-                best = (cost, sz, base, rect)
-            if ink.ink(rect) == 0:
-                break
-        if best[0] < st.sp * 2.5 and ink.ink(best[3]) == 0:
-            break
-    _, sz, base, rect = best
-    digit, w, cap, dot_r, dot_room, acc, acc_size, acc_w = layout(sz, deg, rel, octv)
+def draw_one(shape, n, size, deg, rel, octv, color, base):
+    digit, w, cap, dot_r, dot_room, acc, acc_size, acc_w = layout(size, deg, rel, octv)
     x = n.cx - w / 2
-    shape.insert_text((x, base), digit, fontname=FONT, fontsize=sz, color=color)
+    shape.insert_text((x, base), digit, fontname=FONT, fontsize=size, color=color)
     if acc:
         shape.insert_text((x - acc_w, base - cap * 0.45), acc, fontname=FONT, fontsize=acc_size, color=color)
     for i in range(abs(octv)):
@@ -687,7 +693,90 @@ def draw_number(shape, ink, st, n, side, deg, rel, octv, color, size):
             cy = base + dot_r * 1.9 + i * dot_r * 2.6
         shape.draw_circle((n.cx, cy), dot_r)
         shape.finish(color=color, fill=color, width=0)
-    ink.mark(rect)
+
+
+def draw_row(shape, ink, st, side, items, size):
+    """畫一個譜表上方（或下方）的一排數字。items: [(note, 級數, 升降, 八度, 顏色)]
+
+    shape = page.new_shape()：整頁畫完才一次寫進 PDF（每個數字各自呼叫 page.insert_text()
+    會每次重新整理整頁內容，數字一多就很慢）。
+
+    對齊的做法：
+    1. 先算每個數字自己需要離譜表多遠才不會碰到東西（符頭、符桿、符槓、連結線、加線…）
+    2. 需要的距離差不到 2 線距的連成一段，整段對齊在其中最遠的位置
+    3. 整段放不下（會碰到歌詞、表情記號等）→ 改用 1 線距分段再試
+    4. 還是放不下的數字才各自找位置，必要時縮小"""
+    sign = -1 if side == "up" else 1
+    items = sorted(items, key=lambda it: it[0].cx)
+    need = {}
+    for it in items:
+        n, d, r, o, _ = it
+        b = free_base(ink, st, n, side, size, d, r, o)
+        need[id(it)] = b if b is not None else own_base(st, n, side, size, o)
+
+    def group(seq, tol):
+        out = []
+        for it in seq:
+            b = need[id(it)]
+            if out and max(out[-1][2], b) - min(out[-1][1], b) <= tol + 0.01:
+                run, lo, hi = out[-1]
+                out[-1] = (run + [it], min(lo, b), max(hi, b))
+            else:
+                out.append(([it], b, b))
+        # 上方取最高（y 最小）、下方取最低
+        return [(run, lo if side == "up" else hi) for run, lo, hi in out]
+
+    def fit(run, base0):
+        """整段一起往外移（最多 1 線距），找每個數字都不碰到東西、也不互相重疊的位置。"""
+        k = 0
+        while 0.25 * k <= st.sp:
+            base = base0 + sign * 0.25 * k
+            rects = [number_rect(n, size, d, r, o, base) for n, d, r, o, _ in run]
+            if all(ink.ink(rc) == 0 for rc in rects) and all(p[2] <= q[0] for p, q in zip(rects, rects[1:])):
+                return base, rects
+            k += 1
+        return None
+
+    def place(run, base, rects):
+        for (n, d, r, o, color), rc in zip(run, rects):
+            draw_one(shape, n, size, d, r, o, color, base)
+            ink.mark(rc)
+
+    def alone(it):
+        """自己找位置：從最靠近譜表的地方往外找空位（最多 2.5 線距），找不到就縮小字再找，
+        再不行取碰最少的。"""
+        n, d, r, o, color = it
+        best = None
+        for sz in (size, size * 0.82):
+            b0 = own_base(st, n, side, sz, o)
+            k = 0
+            while 0.25 * k <= st.sp * 2.5:
+                b = b0 + sign * 0.25 * k
+                rc = number_rect(n, sz, d, r, o, b)
+                cost = ink.ink(rc) * 4 + 0.25 * k
+                if best is None or cost < best[0]:
+                    best = (cost, sz, b, rc)
+                if ink.ink(rc) == 0:
+                    break
+                k += 1
+            if ink.ink(best[3]) == 0:
+                break
+        _, sz, b, rc = best
+        draw_one(shape, n, sz, d, r, o, color, b)
+        ink.mark(rc)
+
+    for run, b0 in group(items, 2 * st.sp):
+        got = fit(run, b0)
+        if got:
+            place(run, *got)
+            continue
+        for sub, b1 in group(run, st.sp):
+            got = fit(sub, b1)
+            if got:
+                place(sub, *got)
+            else:
+                for it in sub:
+                    alone(it)
 
 
 # ---- 主流程 ----
@@ -718,7 +807,7 @@ def choose_vocal(pages, vocal_override):
     return f"依歌詞位置：{desc}" if desc else "找不到有歌詞的譜表"
 
 
-def annotate(pdf_in, pdf_out, size=7.0, no_dots=False, vocal_override=None,
+def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
              blank_key_change=True, debug=False, log=print, progress=None):
     """主功能：讀 pdf_in、標上簡譜、存到 pdf_out。回傳摘要（給網頁或視窗程式顯示用）。
 
@@ -842,6 +931,7 @@ def annotate(pdf_in, pdf_out, size=7.0, no_dots=False, vocal_override=None,
         shape = p["page"].new_shape()
         for st, pairs, info in p["work"]:
             ranges = blank.get((pi, st.sys), [])
+            rows = {"up": [], "down": []}
             for n, side in pairs:
                 if n.tie_cont or id(n) not in info:
                     continue  # 連結線後面的音不寫（跟手寫標註一樣）
@@ -850,8 +940,10 @@ def annotate(pdf_in, pdf_out, size=7.0, no_dots=False, vocal_override=None,
                 _, deg, rel, step, tl = info[id(n)]
                 part = part_of(st, side)
                 octv = 0 if no_dots else jp_octave(step, tl, refs[part])
-                draw_number(shape, ink, st, n, side, deg, rel, octv, COLORS[part], size)
-                total += 1
+                rows[side].append((n, deg, rel, octv, COLORS[part]))
+            for side, items in rows.items():
+                draw_row(shape, ink, st, side, items, size)
+                total += len(items)
         shape.commit()
     doc.save(pdf_out, garbage=3, deflate=True)
     prog(1.0, "完成")
@@ -880,7 +972,7 @@ def main():
     ap = argparse.ArgumentParser(description="在五線譜 PDF 的人聲部分標上彩色簡譜數字")
     ap.add_argument("pdf")
     ap.add_argument("-o", "--out")
-    ap.add_argument("--size", type=float, default=7.0, help="數字大小（點），預設 7")
+    ap.add_argument("--size", type=float, default=8.0, help="數字大小（點），預設 8")
     ap.add_argument("--no-dots", action="store_true", help="不畫八度點（像手寫標註那樣只寫數字）")
     ap.add_argument("--vocal", help="指定每一行第幾個譜表是人聲，例如 1,2（自動判斷錯時用）")
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")

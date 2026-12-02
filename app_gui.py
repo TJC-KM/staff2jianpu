@@ -14,6 +14,8 @@ from tkinter import filedialog, font as tkfont, messagebox
 import staff2jianpu
 
 APP_TITLE = "五線譜加簡譜"
+SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
+DEFAULT_SIZE = 8.0
 
 
 def output_path(pdf):
@@ -63,9 +65,13 @@ class App:
                              relief="flat", padx=20, pady=10, command=self.choose)
         self.btn.pack(fill="x")
 
-        self.dots = tk.BooleanVar(value=True)
+        self.size = tk.DoubleVar(value=DEFAULT_SIZE)
+        row_size = tk.Frame(frame)
+        row_size.pack(anchor="w", pady=(12, 0))
+        tk.Label(row_size, text="數字大小：", font=mid).pack(side="left")
+        for label, value in SIZES:
+            tk.Radiobutton(row_size, text=label, value=value, variable=self.size, font=mid).pack(side="left")
         self.blank = tk.BooleanVar(value=True)
-        tk.Checkbutton(frame, text="加高低音點", variable=self.dots, font=mid).pack(anchor="w", pady=(12, 0))
         tk.Checkbutton(frame, text="轉調的小節和前一小節留白（自己手寫）", variable=self.blank,
                        font=mid).pack(anchor="w")
 
@@ -117,7 +123,7 @@ class App:
     def work(self, path, out):
         try:
             result = staff2jianpu.annotate(
-                path, out, no_dots=not self.dots.get(), blank_key_change=self.blank.get(),
+                path, out, size=self.size.get(), blank_key_change=self.blank.get(),
                 log=lambda t: self.q.put(("log", t)),
                 progress=lambda f, t: self.q.put(("progress", f"{t}（{int(f * 100)}%）")))
             self.q.put(("done", (out, result)))

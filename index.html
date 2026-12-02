@@ -33,6 +33,8 @@
   .big-btn[aria-disabled="true"] { background: #9db5e0; cursor: wait; }
   .options { margin: 14px 0 4px; }
   .options label { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
+  .sizes { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  .sizes label { gap: 6px; }
   .options input { width: 24px; height: 24px; flex: none; }
   #state { min-height: 1.6em; margin: 16px 0 8px; color: var(--muted); }
   progress { width: 100%; height: 14px; }
@@ -54,17 +56,23 @@
 
   <p class="tip" id="line-tip" hidden>在 LINE 裡打開的話，可能沒辦法下載結果。請點右上角「⋯」→「用預設瀏覽器開啟」。</p>
 
-  <label class="big-btn" id="pick" role="button" aria-disabled="true">
+  <label class="big-btn" id="pick" role="button" aria-disabled="false">
     選擇 PDF 檔
     <input type="file" id="file" accept="application/pdf,.pdf" hidden>
   </label>
 
   <div class="options">
-    <label><input type="checkbox" id="dots" checked> 加高低音點</label>
+    <div class="sizes" role="radiogroup" aria-label="數字大小">
+      <span>數字大小：</span>
+      <!-- 大小（點）；桌面版 app_gui.py 的 SIZES 也有一份，要一起改 -->
+      <label><input type="radio" name="size" value="7"> 小</label>
+      <label><input type="radio" name="size" value="8" checked> 中</label>
+      <label><input type="radio" name="size" value="9"> 大</label>
+    </div>
     <label><input type="checkbox" id="blank" checked> 轉調的小節和前一小節留白（自己手寫）</label>
   </div>
 
-  <div id="state">準備中…第一次打開要下載約 25 MB，請稍候。</div>
+  <div id="state">第一次使用時，選好檔案後會先下載讀譜程式（約 25 MB），之後就快了。</div>
   <progress id="bar" max="1" value="0" hidden></progress>
 
   <div id="result" hidden></div>
@@ -82,7 +90,8 @@
 
 <script>
   const $ = (id) => document.getElementById(id);
-  const worker = new Worker("worker.js");
+  // 讀譜程式（約 25 MB）等使用者選了檔案才開始下載，打開網頁時不下載
+  let worker = null;
   let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "";
 
   if (/\bLine\//i.test(navigator.userAgent)) $("line-tip").hidden = false;
@@ -98,13 +107,17 @@
     $("pick").setAttribute("aria-disabled", enabled ? "false" : "true");
   }
 
-  worker.onmessage = (e) => {
+  function startWorker() {
+    worker = new Worker("worker.js");
+    worker.onmessage = onMessage;
+  }
+
+  function onMessage(e) {
     const m = e.data;
     if (m.type === "stage") {
-      setState(m.text + "（第一次約 25 MB，之後會快很多）");
+      setState("準備讀譜程式中…（第一次使用要下載約 25 MB，請稍候）");
     } else if (m.type === "ready") {
       ready = true;
-      setState(waiting ? "" : "準備好了，請選擇 PDF 檔。");
       setPick(true);
       if (waiting) { const f = waiting; waiting = null; start(f); }
     } else if (m.type === "log") {
@@ -117,6 +130,7 @@
       finish(m.result, m.bytes);
     } else if (m.type === "error") {
       busy = false;
+      if (!ready) { worker.terminate(); worker = null; waiting = null; } // 載入失敗：下次選檔重新下載
       setPick(true);
       $("bar").hidden = true;
       setState("沒有成功", "bad");
@@ -124,7 +138,7 @@
       $("result").innerHTML = '<p class="bad">' + esc(m.text) + "</p>";
       log(m.text);
     }
-  };
+  }
 
   $("file").addEventListener("change", (e) => {
     const f = e.target.files[0];
@@ -132,7 +146,12 @@
     if (!f) return;
     if (!ready) {
       waiting = f;
-      setState("「" + f.name + "」等程式準備好就開始…");
+      setPick(false);
+      $("result").hidden = true;
+      $("download").hidden = true;
+      $("share").hidden = true;
+      setState("準備讀譜程式中…（第一次使用要下載約 25 MB，請稍候）");
+      if (!worker) startWorker();
       return;
     }
     start(f);
@@ -150,7 +169,8 @@
     currentName = file.name;
     setState("處理中：" + file.name);
     const bytes = await file.arrayBuffer();
-    worker.postMessage({ name: file.name, bytes, dots: $("dots").checked, blank: $("blank").checked }, [bytes]);
+    const size = Number(document.querySelector('input[name="size"]:checked').value);
+    worker.postMessage({ name: file.name, bytes, size, blank: $("blank").checked }, [bytes]);
   }
 
   function finish(r, bytes) {

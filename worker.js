@@ -1,5 +1,6 @@
 // 網頁版的背景工作：在瀏覽器裡跑 Python（Pyodide），用跟桌面版同一份 staff2jianpu.py。
-// 放在 Web Worker 裡，處理時畫面不會卡住。PDF 不會上傳到任何地方。
+// 放在 Web Worker 裡，處理時畫面不會卡住。標簡譜全部在瀏覽器裡做；
+// 原檔另外存一份到教會雲端，是 index.html 的 saveCopy() 做的，跟這裡無關。
 
 // Pyodide 0.29 系列內建 PyMuPDF（之後的 314 版沒有），升級前要先確認新版也有 pymupdf
 const PYODIDE = "https://cdn.jsdelivr.net/pyodide/v0.29.5/full/";

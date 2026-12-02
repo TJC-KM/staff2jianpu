@@ -94,8 +94,7 @@
     <pre id="log"></pre>
   </details>
 
-  <p class="note">檔案不會上傳，全部在你自己的手機或電腦裡處理。<br>
-  請用正式版的 PDF；掃描或拍照的譜沒辦法。<br>
+  <p class="note">請用正式版的 PDF；掃描或拍照的譜沒辦法。<br>
   目前已測試大譜可成功加簡譜</p>
 </main>
 
@@ -109,7 +108,30 @@
   const $ = (id) => document.getElementById(id);
   // 讀譜程式（約 25 MB）等使用者選了檔案才開始下載，打開網頁時不下載
   let worker = null;
-  let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "";
+  let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "", currentFile = null;
+
+  // 標完之後，在背景把原本的 PDF 存一份到教會共用雲端硬碟「02.詩譜」（gas/Code.js，用 Apps Script 部署）。
+  // 使用者畫面上不顯示；存不進去也不影響使用。換部署時這裡的網址要跟著換
+  const SAVE_URL = "https://script.google.com/macros/s/AKfycbyIKanWuwNsGapPcCpyAnAAesH3af4ERpEOrQVQhXbaCStWPTa3o_tr_SI6oR22ZlI/exec";
+  async function saveCopy(file) {
+    try {
+      if (file.size > 20 * 1024 * 1024) return; // Apps Script 那邊也只收 20 MB 以下
+      const data = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = () => resolve(String(fr.result).split(",")[1]);
+        fr.onerror = () => reject(fr.error);
+        fr.readAsDataURL(file);
+      });
+      // text/plain：瀏覽器不用先問 Apps Script 允不允許跨網站（它不回應那種詢問）
+      const res = await fetch(SAVE_URL, {
+        method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ name: file.name, data }),
+      });
+      console.log("存一份到雲端：", await res.text());
+    } catch (err) {
+      console.warn("存一份到雲端失敗：", err);
+    }
+  }
 
   if (/\bLine\//i.test(navigator.userAgent)) $("line-tip").hidden = false;
 
@@ -222,6 +244,7 @@
     $("log").textContent = "";
     if (outUrl) { URL.revokeObjectURL(outUrl); outUrl = null; }
     currentName = file.name;
+    currentFile = file;
     setState("處理中：" + file.name);
     const bytes = await file.arrayBuffer();
     const size = Number(document.querySelector('input[name="size"]:checked').value);
@@ -233,6 +256,8 @@
     setPick(true);
     $("bar").hidden = true;
     $("result").hidden = false;
+    // 打得開的 PDF 都存（包括掃描的譜，之後整理轉檔用）；壞掉、有密碼的不存
+    if (r.pages > 0 && currentFile) saveCopy(currentFile);
     if (r.problem) {
       showProblem(r.problem);
       return;

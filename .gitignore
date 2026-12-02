@@ -6,3 +6,4 @@ _test/
 __pycache__/
 *.spec
 .claude/
+gas/config.js

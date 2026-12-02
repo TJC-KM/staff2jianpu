@@ -849,7 +849,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     doc, problem = open_pdf(pdf_in)
     if problem:
         log(problem)
-        return dict(numbers=0, vocal="", fonts=[], staves=0, images=0, blank_key_change=blank_key_change,
+        return dict(numbers=0, vocal="", fonts=[], staves=0, images=0, pages=0, blank_key_change=blank_key_change,
                     key_changes=[], problem=problem)
     pages = []
     image_pages = 0
@@ -985,7 +985,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     prog(1.0, "完成")
     log(f"完成：{total} 個數字 → {pdf_out}")
     return dict(numbers=total, vocal=vocal_desc, fonts=sorted(fonts_seen),
-                staves=sum(len(p["staves"]) for p in pages), images=image_pages,
+                staves=sum(len(p["staves"]) for p in pages), images=image_pages, pages=len(pages),
                 blank_key_change=blank_key_change,
                 key_changes=[dict(before=a, at=b, page=pg, notes=cnt,
                                   from_key=KEY_NAMES.get(k0, k0), to_key=KEY_NAMES.get(k1, k1))

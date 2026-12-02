@@ -19,12 +19,13 @@
 
 | 版本 | 適合 | 怎麼開 |
 |---|---|---|
-| 網頁版 | 手機、平板、任何電腦（包括 Mac） | 打開 https://tjc-km.github.io/staff2jianpu/ |
+| 網頁版 | 手機、平板、任何電腦（包括 Mac） | 打開 https://jianpu.liming-tjc.org/ |
 | Windows 版 | Windows 電腦，不想每次連網 | 從 [Releases](https://github.com/TJC-KM/staff2jianpu/releases) 下載 `五線譜加簡譜-Windows.zip`，解壓縮後點兩下 `五線譜加簡譜.exe` |
 | Mac 版 | Apple 晶片（M1 以後）的 Mac | 從 [Releases](https://github.com/TJC-KM/staff2jianpu/releases) 下載 `五線譜加簡譜-Mac.zip`，解壓縮後點兩下 `五線譜加簡譜` |
 
 步驟都一樣：按「選擇 PDF 檔」→ 等幾秒 → 網頁版按「下載標好的譜」；桌面版會在原檔旁邊存一份「原檔名-簡譜.pdf」（已經有同名檔案就加 (2)、(3)，不會蓋掉舊的）。
 
+- 以前存的舊網址（tjc-km.github.io/staff2jianpu）會自動轉到新網址，不用改；要分享給別人時請用新網址
 - **數字大小**：小、中、大三種，預設「中」。覺得字太擠就選「小」，看不清楚就選「大」，選好再按「選擇 PDF 檔」
 - 網頁版：打開網頁時不會下載任何東西；**第一次選好檔案後才下載讀譜程式（約 25 MB）**，大約 10–30 秒，之後瀏覽器會記住，快很多。PDF 不會上傳，都在自己的手機或電腦裡處理
 - 桌面版也可以把 PDF 直接拖到程式圖示上（Windows）
@@ -72,6 +73,8 @@ LINE 內建的瀏覽器常常不能下載檔案。點右上角「⋯」→「用
 | 項目 | 怎麼做 | 沒做／做錯會怎樣 |
 |---|---|---|
 | 網頁版上線 🔧 | GitHub repo →「Settings → Pages」→ Source 選「Deploy from a branch」、分支 `main`、資料夾 `/ (root)` | 網址打不開（404） |
+| 網址 jianpu.liming-tjc.org 🔧 | Cloudflare 的 liming-tjc.org →「DNS」：CNAME 記錄，名稱 `jianpu`、目標 `tjc-km.github.io`、Proxy 狀態「僅限 DNS」（灰色雲）。GitHub 那邊是「Settings → Pages → Custom domain」，設定後會自動在 repo 產生 `CNAME` 檔 | DNS 記錄被刪 → 網址打不開。改成橘色雲（Proxy）→ GitHub 發不出 HTTPS 憑證，過期後網址會有安全警告。🚨 刪掉 `CNAME` 檔 → 網址失效，退回 tjc-km.github.io/staff2jianpu |
+| 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好 `staff2jianpu.py` 推上 `main` 就生效（約 1–10 分鐘） | — |
 | 桌面版打包 | 推一個 `v` 開頭的標籤（例如 `git tag v1.1` → `git push origin v1.1`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 repo 的 Releases | 沒推標籤就不會產生新的下載檔，大家用的還是舊版 |
 | 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天） | — |

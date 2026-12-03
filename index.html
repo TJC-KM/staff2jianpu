@@ -63,13 +63,22 @@
   }
   .line-color { color: #06a046; }
   .mail-color { color: var(--blue); }
-  /* 掃描的譜：整塊淡藍底卡片，跟上面的「選擇 PDF 檔」分開 */
-  .scan {
-    margin-top: 40px; padding: 18px 16px 16px; border-radius: 16px;
-    background: #eef4ff; border: 2px solid #c8d9f8;
+  /* 先選譜的種類，下面只顯示那一個功能 */
+  .ask { font-size: 21px; font-weight: bold; margin: 0 0 8px; }
+  .kinds { display: grid; gap: 10px; }
+  .kind {
+    display: flex; align-items: center; gap: 12px; padding: 14px; cursor: pointer;
+    background: var(--card); border: 2px solid var(--line); border-radius: 14px;
   }
-  .scan-kicker { margin: 0; color: var(--blue); font-size: 15px; font-weight: bold; }
-  .scan h2 { font-size: 24px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  .kind.on { border-color: var(--blue); background: #eef4ff; }
+  .kind input { width: 24px; height: 24px; flex: none; margin: 0; }
+  .kind .svg-icon { width: 34px; height: 34px; color: var(--blue); }
+  .kind .text { flex: 1; font-size: 21px; font-weight: bold; line-height: 1.4; }
+  .kind small { display: block; color: var(--muted); font-size: 16px; font-weight: normal; margin-top: 2px; }
+  .kind-hint { color: var(--muted); font-size: 16px; margin: 8px 0 20px; }
+  .big-btn.plain { background: #fff; color: var(--blue); border: 2px solid var(--blue); }
+  #alert-scan, #to-scan { margin-bottom: 10px; }
+  #to-scan { margin-top: 10px; font-size: 20px; }
   .badge { font-size: 14px; font-weight: normal; color: #fff; background: #d97000; border-radius: 999px; padding: 1px 10px; }
   .scan-intro { margin: 0 0 12px; }
   .step { font-weight: bold; margin: 18px 0 8px; }
@@ -115,13 +124,35 @@
 </head>
 <body>
 <main>
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-score" viewBox="0 0 24 24"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></symbol>
+    <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><path d="M7 9h10M7 12h10M7 15h6"/></symbol>
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+    <symbol id="i-line" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></symbol>
+  </svg>
+
   <h1>五線譜加簡譜</h1>
-  <p class="lead">選一份打譜軟體（Finale、MuseScore 等）匯出的 PDF，在人聲五線譜的上下方標出彩色簡譜數字。</p>
+  <p class="lead">在人聲五線譜的上下方標出彩色簡譜數字。</p>
 
   <p class="tip" id="line-tip" hidden>在 LINE 裡打開的話，可能沒辦法下載結果。請點右上角「⋯」→「用預設瀏覽器開啟」。</p>
 
+  <!-- 先選譜的種類，下面只顯示那一個功能；兩個功能的程式完全分開（負責人決定新功能另做按鈕） -->
+  <p class="ask" id="ask">您手上的譜是哪一種？</p>
+  <div class="kinds" role="radiogroup" aria-labelledby="ask">
+    <label class="kind"><input type="radio" name="kind" value="score">
+      <svg class="svg-icon" aria-hidden="true"><use href="#i-score"/></svg>
+      <span class="text">打譜軟體匯出的 PDF<small>Finale、MuseScore 等匯出的。幾秒就標好，馬上下載</small></span>
+    </label>
+    <label class="kind"><input type="radio" name="kind" value="scan">
+      <svg class="svg-icon" aria-hidden="true"><use href="#i-scan"/></svg>
+      <span class="text">掃描或拍照的 PDF <span class="badge">試用</span><small>電腦辨識，1～2 小時內用 LINE 或 Email 傳給您</small></span>
+    </label>
+  </div>
+  <p class="kind-hint">不確定是哪一種？先選第一個試試，是掃描的譜會提醒您。</p>
+
   <!-- 設定放在選檔按鈕上面：選了檔案就馬上開始標，要先設定好 -->
-  <div class="options">
+  <div class="options" id="settings" hidden>
     <div class="sizes" role="radiogroup" aria-label="數字大小">
       <span>數字大小：</span>
       <!-- 大小（點）；桌面版 app_gui.py 的 SIZES 也有一份，要一起改 -->
@@ -134,6 +165,7 @@
     <img class="chart-preview" src="solfege-chart.png" alt="升降記號對照圖：Do Re Mi Fa Sol La Ti 升半音、降半音的唱名">
   </div>
 
+  <div id="score-box" hidden>
   <label class="big-btn" id="pick" role="button" aria-disabled="false">
     選擇 PDF 檔
     <input type="file" id="file" accept="application/pdf,.pdf" hidden>
@@ -145,25 +177,20 @@
   <div id="result" hidden></div>
   <a class="big-btn green" id="download" hidden>下載標好的譜</a>
   <button class="big-btn" id="share" hidden>分享這份譜</button>
+  <button class="big-btn plain" id="to-scan" hidden>改用「掃描或拍照的 PDF」送出</button>
 
   <details>
     <summary>詳細紀錄</summary>
     <pre id="log"></pre>
   </details>
 
-  <p class="note">簡譜數字只能標在打譜軟體直接匯出的 PDF 上；掃描或拍照的譜沒辦法標數字，但可以加升降記號對照圖。<br>
+  <p class="note">這裡只能標打譜軟體直接匯出的 PDF。掃描或拍照的譜在這裡只能加升降記號對照圖，要標數字請選上面的「掃描或拍照的 PDF」。<br>
   目前已測試大譜可成功加簡譜</p>
+  </div>
 
-  <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
-  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
-    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
-    <symbol id="i-line" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4a2 2 0 0 1-2-2z"/></symbol>
-    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></symbol>
-  </svg>
-  <section class="scan" aria-labelledby="scan-title">
-    <p class="scan-kicker">另一個功能</p>
-    <h2 id="scan-title">掃描的譜 <span class="badge">試用</span></h2>
-    <p class="scan-intro">手上只有掃描成 PDF 的譜？傳給我們用電腦辨識、標好簡譜，再傳給您。</p>
+  <!-- 掃描的譜：送到另一個收件服務排隊 -->
+  <section class="scan" id="scan-box" aria-label="掃描或拍照的 PDF" hidden>
+    <p class="scan-intro">掃描或拍照的譜要先用電腦辨識音符。送出後，標好簡譜再用 LINE 小幫手或 Email 傳給您。</p>
     <p class="tip">⚠️ 電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
 
     <p class="step">① 標好後要怎麼傳給您？</p>
@@ -213,6 +240,7 @@
 
 <dialog id="alert">
   <p id="alert-text"></p>
+  <button class="big-btn" id="alert-scan" hidden>改用「掃描或拍照的 PDF」送出</button>
   <button class="big-btn" id="alert-ok">知道了</button>
 </dialog>
 
@@ -266,6 +294,48 @@
 
   if (/\bLine\//i.test(navigator.userAgent)) $("line-tip").hidden = false;
 
+  // 先選譜的種類（score：打譜軟體的 PDF、scan：掃描或拍照的 PDF），下面只顯示那一個功能。
+  // 選過的記在這支手機上；網址後面加 #scan 直接打開掃描的
+  function kindNow() {
+    const checked = document.querySelector('input[name="kind"]:checked');
+    if (!checked) return "";
+    return checked.value;
+  }
+  function showKind() {
+    const kind = kindNow();
+    document.querySelectorAll(".kind").forEach((el) => {
+      el.classList.toggle("on", el.querySelector("input").checked);
+    });
+    $("settings").hidden = kind === "";
+    $("score-box").hidden = kind !== "score";
+    $("scan-box").hidden = kind !== "scan";
+  }
+  function chooseKind(kind) {
+    const radio = document.querySelector('input[name="kind"][value="' + kind + '"]');
+    if (!radio) return;
+    radio.checked = true;
+    showKind();
+    try { localStorage.setItem("kind", kind); } catch (err) { /* 不能記就每次選 */ }
+  }
+  document.querySelectorAll('input[name="kind"]').forEach((el) => {
+    el.addEventListener("change", () => chooseKind(el.value));
+  });
+  let firstKind = "";
+  try { firstKind = localStorage.getItem("kind") || ""; } catch (err) { /* 不能用 localStorage */ }
+  if (location.hash === "#scan") firstKind = "scan";
+  if (firstKind) chooseKind(firstKind);
+
+  // 讀到的是掃描的譜：請他改用「掃描或拍照的 PDF」。
+  // 比對 staff2jianpu.py problem_message() 的字，那邊改了這裡要一起改（照片、Word 檔不算，那些要另外轉成 PDF）
+  function scannedProblem(text) {
+    return text.indexOf("這份 PDF 是掃描或拍照的譜") >= 0 || text.indexOf("可能是掃描的譜") >= 0;
+  }
+  function goScan() {
+    chooseKind("scan");
+    $("scan-box").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  $("to-scan").addEventListener("click", goScan);
+
   function setState(text, cls) {
     $("state").textContent = text;
     $("state").style.color = cls === "bad" ? "var(--red)" : "";
@@ -278,13 +348,19 @@
   }
 
   // 跳出大字提示框（舊的瀏覽器沒有 <dialog> 就用 alert）
-  function showAlert(text) {
+  function showAlert(text, offerScan) {
     const d = $("alert");
     if (typeof d.showModal !== "function") { alert(text); return; }
     $("alert-text").textContent = text;
+    $("alert-scan").hidden = !offerScan;
+    $("alert-ok").classList.toggle("plain", Boolean(offerScan));
     d.showModal();
   }
   $("alert-ok").addEventListener("click", () => $("alert").close());
+  $("alert-scan").addEventListener("click", () => {
+    $("alert").close();
+    goScan();
+  });
 
   // 標不出來：畫面上留紅字，同時跳提示框
   function showProblem(text) {
@@ -296,7 +372,8 @@
     setState("沒有標出簡譜", "bad");
     $("result").hidden = false;
     $("result").innerHTML = '<p class="bad">' + esc(text) + "</p>";
-    showAlert(text);
+    $("to-scan").hidden = !scannedProblem(text);
+    showAlert(text, scannedProblem(text));
   }
 
   // 選檔時先看檔案開頭：不是 PDF 就直接提示，不用先下載讀譜程式。
@@ -359,6 +436,7 @@
       $("result").hidden = true;
       $("download").hidden = true;
       $("share").hidden = true;
+      $("to-scan").hidden = true;
       setState("準備讀譜程式中…（第一次使用要下載約 25 MB，請稍候）");
       if (!worker) startWorker();
       return;
@@ -373,6 +451,7 @@
     $("result").hidden = true;
     $("download").hidden = true;
     $("share").hidden = true;
+    $("to-scan").hidden = true;
     $("log").textContent = "";
     if (outUrl) { URL.revokeObjectURL(outUrl); outUrl = null; }
     currentName = file.name;
@@ -394,6 +473,7 @@
       $("result").innerHTML = '<p class="ok">完成！已經在第一頁左上角加上升降記號對照圖。</p>' +
         '<p class="bad">簡譜數字沒有標：\n' + esc(r.problem) + "</p>";
       offerDownload(bytes, base + "-對照圖.pdf");
+      $("to-scan").hidden = !scannedProblem(r.problem);
       return;
     }
     if (r.problem) {

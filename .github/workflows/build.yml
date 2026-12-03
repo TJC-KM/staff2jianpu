@@ -38,14 +38,19 @@ jobs:
       - name: 打包（Windows）
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "五線譜加簡譜" app_gui.py
+          pyinstaller --noconfirm --onefile --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png;." app_gui.py
           Compress-Archive -Path "dist/五線譜加簡譜.exe" -DestinationPath "jianpu-Windows.zip"
 
       - name: 打包（Mac）
         if: runner.os == 'macOS'
         run: |
-          pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" app_gui.py
+          pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png:." app_gui.py
           ditto -c -k --keepParent "dist/五線譜加簡譜.app" "jianpu-Mac.zip"
+
+      # 對照圖的圖檔要一起包進去（app_gui.py 的 chart_file() 從這裡找），漏了視窗會說找不到
+      - name: 確認對照圖有包進去
+        shell: bash
+        run: grep -rqa "solfege-chart.png" build/
 
       - name: 自我檢查（標一份測試譜）
         shell: bash

@@ -14,13 +14,20 @@ from tkinter import filedialog, font as tkfont, messagebox
 import staff2jianpu
 
 APP_TITLE = "五線譜加簡譜"
+VERSION = "v1.1"  # 發新版時跟標籤（git tag）一起改
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 DEFAULT_SIZE = 8.0
 
 
-def output_path(pdf):
+def chart_file():
+    """升降記號對照圖：打包後在 PyInstaller 解開的資料夾裡，沒打包時在程式旁邊"""
+    here = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(here, "solfege-chart.png")
+
+
+def output_path(pdf, suffix="-簡譜"):
     """同一個資料夾、檔名加「-簡譜」；已經有同名檔案就加 (2)、(3)…，不覆蓋。"""
-    base = os.path.splitext(pdf)[0] + "-簡譜"
+    base = os.path.splitext(pdf)[0] + suffix
     out = base + ".pdf"
     k = 2
     while os.path.exists(out):
@@ -43,7 +50,7 @@ class App:
         self.root = root
         self.q = queue.Queue()
         self.result_file = None
-        root.title(APP_TITLE)
+        root.title(f"{APP_TITLE} {VERSION}")
         root.geometry("640x680")
         root.minsize(480, 420)
 
@@ -74,10 +81,13 @@ class App:
         self.blank = tk.BooleanVar(value=True)
         tk.Checkbutton(frame, text="轉調的小節和前一小節留白（自己手寫）", variable=self.blank,
                        font=mid).pack(anchor="w")
+        self.chart = tk.BooleanVar(value=False)
+        tk.Checkbutton(frame, text="第一頁左上角附上升降記號對照圖", variable=self.chart,
+                       font=mid).pack(anchor="w")
 
         self.status = tk.Label(frame, text="", font=mid, justify="left", anchor="w")
         self.status.pack(fill="x", pady=(14, 4))
-        frame.bind("<Configure>", lambda e: self.status.configure(wraplength=max(e.width - 10, 200)))
+        frame.bind("<Configure>", lambda e: self.status.configure(wraplength=max(e.width - 2 * 24 - 10, 200)))
 
         # 按鈕放在詳細紀錄上面，視窗小的時候也不會被擠出畫面
         row = tk.Frame(frame)
@@ -118,15 +128,25 @@ class App:
         self.log.configure(state="disabled")
         self.status.configure(text=f"處理中：{os.path.basename(path)}", fg="black")
         out = output_path(path)
-        threading.Thread(target=self.work, args=(path, out), daemon=True).start()
+        # 視窗上的設定在這裡讀好再交出去：背景執行緒不碰 tkinter
+        options = {"size": self.size.get(), "blank": self.blank.get(), "chart": self.chart.get()}
+        threading.Thread(target=self.work, args=(path, out, options), daemon=True).start()
 
-    def work(self, path, out):
+    def work(self, path, out, options):
+        chart = None
+        chart_missing = False
+        if options["chart"]:
+            chart = chart_file()
+            if not os.path.exists(chart):
+                chart = None
+                chart_missing = True
         try:
             result = staff2jianpu.annotate(
-                path, out, size=self.size.get(), blank_key_change=self.blank.get(),
+                path, out, size=options["size"], blank_key_change=options["blank"], chart=chart,
                 log=lambda t: self.q.put(("log", t)),
                 progress=lambda f, t: self.q.put(("progress", f"{t}（{int(f * 100)}%）")))
-            self.q.put(("done", (out, result)))
+            result["chart_missing"] = chart_missing
+            self.q.put(("done", (path, out, result)))
         except Exception as e:  # 壞掉的 PDF、加密的 PDF、檔案被別的程式開著…
             self.q.put(("error", f"{type(e).__name__}: {e}"))
 
@@ -149,14 +169,27 @@ class App:
             pass
         self.root.after(100, self.poll)
 
-    def finish(self, out, result):
+    def finish(self, path, out, result):
         self.btn.configure(state="normal")
         problem = staff2jianpu.problem_message(result)
+        if problem and result.get("chart") is True:
+            # 標不出數字（掃描的譜等），但對照圖放上去了：照樣留檔，不跳提示框
+            named = output_path(path, "-對照圖")
+            os.replace(out, named)
+            self.result_file = named
+            lines = ["完成！已經在第一頁左上角加上升降記號對照圖。", f"存成：{os.path.basename(named)}",
+                     "", "簡譜數字沒有標：", problem]
+            self.status.configure(text="\n".join(lines), fg="#0a7a2f")
+            self.open_btn.configure(state="normal")
+            self.folder_btn.configure(state="normal")
+            return
         if problem:
             try:
                 os.remove(out)  # 沒標出東西的檔案不留
             except OSError:
                 pass
+            if result.get("chart") is False:
+                problem += "\n（第一頁左上角也沒有空位放升降記號對照圖。）"
             self.status.configure(text="沒有標出簡譜", fg="#c00")
             messagebox.showwarning(APP_TITLE, problem)
             return
@@ -166,6 +199,10 @@ class App:
         if hand and result["blank_key_change"]:
             lines.append("轉調留白、要自己手寫：")
             lines += [f"　第 {k['before']}–{k['at']} 小節（第 {k['page']} 頁）" for k in hand]
+        if result["chart_missing"]:
+            lines.append("找不到升降記號對照圖的檔案，這次沒有加上。請重新下載程式。")
+        elif result.get("chart") is False:
+            lines.append("第一頁左上角沒有空位，沒有加上升降記號對照圖。")
         self.status.configure(text="\n".join(lines), fg="#0a7a2f")
         self.open_btn.configure(state="normal")
         self.folder_btn.configure(state="normal")

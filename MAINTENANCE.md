@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.0） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.1） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -21,10 +21,10 @@
 | 網址 jianpu.liming-tjc.org 🔧 | Cloudflare 的 liming-tjc.org →「DNS」：CNAME 記錄，名稱 `jianpu`、目標 `tjc-km.github.io`、Proxy 狀態「僅限 DNS」（灰色雲）。GitHub 那邊是「Settings → Pages → Custom domain」，設定後會自動在 repo 產生 `CNAME` 檔 | DNS 記錄被刪 → 網址打不開。改成橘色雲（Proxy）→ GitHub 發不出 HTTPS 憑證，過期後網址會有安全警告。🚨 刪掉 `CNAME` 檔 → 網址失效，退回 tjc-km.github.io/staff2jianpu |
 | 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好推上 `main` 就生效（約 1 分鐘；瀏覽器可能快取 10 分鐘，重新整理就好） | — |
-| 桌面版打包 | 推一個 `v` 開頭的標籤（例如 `git tag v1.1` → `git push origin v1.1`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases | 沒推標籤就不會產生新的下載檔，大家用的還是舊版 |
+| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.2` → `git push origin v1.2`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去，打包時會檢查 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。圖檔沒包進去 → 打包失敗（「確認對照圖有包進去」那一步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」 |
 | 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天） | — |
 
-- 目前以網頁版為主：桌面版停在 v1.0，先不改、不發新版（2026-12-03 決定）。改程式只要推上 GitHub，網頁版就更新了；打包的做法留著，之後要恢復桌面版時再用
+- 目前以網頁版為主：2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖），之後一樣不主動發新版。改程式只要推上 GitHub，網頁版就更新了
 - 桌面版**不會自動更新**：發了新版要通知大家重新下載
 - 網頁版用的 Pyodide 版本寫在 `worker.js` 最上面（目前 0.29.5，它內建讀 PDF 的 PyMuPDF）。🚨 不要直接換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版會整個不能用
 - 舊的 Intel Mac 沒有桌面版（GitHub 的 Mac 打包主機是 Apple 晶片）

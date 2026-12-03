@@ -3,7 +3,7 @@
  *
  * 網頁版（index.html 的 SAVE_URL）選了 PDF 就在背景把原檔 POST 過來（不管標不標得出來）；使用者畫面上看不到。
  * 部署成「網頁應用程式」：執行身分 = 部署的人（c3012312@gmail.com），存取權 = 所有人（不用登入）。
- * 資料夾 ID 寫在 config.js 的 FOLDER_ID（不放進 GitHub，見 README）。
+ * 資料夾 ID 寫在 config.js 的 FOLDER_ID（不放進 GitHub，見 MAINTENANCE.md）。
  *
  * 同一個檔案（內容完全一樣）只存一次：存過的檔案指紋記在指令碼屬性「h:<sha256>」。
  */

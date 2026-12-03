@@ -8,7 +8,7 @@
 
 用法：
     python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--vocal 1,2]
-                           [--keep-key-change] [--debug]
+                           [--keep-key-change] [--chart solfege-chart.png] [--debug]
 
 規則：
 - 人聲譜表：譜表大小不一時取小的那組（Finale 合唱譜慣例）；一樣大時取下方有中文歌詞的譜表
@@ -807,9 +807,7 @@ def choose_vocal(pages, vocal_override):
     return f"依歌詞位置：{desc}" if desc else "找不到有歌詞的譜表"
 
 
-# 給使用者看的提示不用「打譜軟體」「匯出」這類詞，長輩看不懂（2026-12-03 使用者要求）。
-# 「正式版的 PDF」= 打譜軟體直接存出來的 PDF（音符有座標資料）
-SCORE_PDF_ONLY = "請用正式版的 PDF；掃描或拍照的譜沒辦法。"
+SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。"
 
 
 def open_pdf(path):
@@ -823,7 +821,7 @@ def open_pdf(path):
     if b"%PDF" not in head:
         if head[:3] == b"\xff\xd8\xff" or head[:8] == b"\x89PNG\r\n\x1a\n" or head[4:12] in (b"ftypheic", b"ftypheix", b"ftypmif1"):
             return None, "\n".join(["這是照片或圖片，不是 PDF。", SCORE_PDF_ONLY])
-        return None, "\n".join(["這個檔案不是 PDF。", "請用正式版的 PDF（檔名結尾是 .pdf）。"])
+        return None, "\n".join(["這個檔案不是 PDF。", "請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。"])
     broken = "\n".join(["這個 PDF 壞掉了，打不開。", "請重新匯出或重新下載一次。"])
     try:
         doc = fitz.open(path)
@@ -836,11 +834,60 @@ def open_pdf(path):
     return doc, None
 
 
+CHART_MARGIN = 14  # 對照圖離紙張邊緣（點，約 5 公釐）；太靠邊印表機印不到
+CHART_PAD = 4      # 對照圖跟譜上原有文字、線條的距離（點）
+
+
+def chart_spot(page, ratio):
+    """第一頁左上角放得下對照圖（寬:高 = ratio）的最大位置；放不下回傳 None。
+    先找最大的尺寸，同樣大小時越上面、越左邊越好。"""
+    zoom = 2
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY, alpha=False)
+    ink = np.frombuffer(pix.samples, dtype=np.uint8).reshape(pix.h, pix.w) < 230
+    total = np.zeros((pix.h + 1, pix.w + 1), dtype=np.int32)
+    total[1:, 1:] = ink.cumsum(0).cumsum(1)
+
+    pw, ph = page.rect.width, page.rect.height
+    max_w = min(pw * 0.42, 260)
+    min_w = 120
+    xs = np.arange(CHART_MARGIN, CHART_MARGIN + 40, 2.0)
+    w = max_w
+    while w >= min_w:
+        h = w / ratio
+        ys = np.arange(CHART_MARGIN, ph * 0.3 - h, 2.0)
+        if len(ys):
+            x0 = np.clip(((xs - CHART_PAD) * zoom).astype(int), 0, pix.w)
+            x1 = np.clip(((xs + w + CHART_PAD) * zoom).astype(int), 0, pix.w)
+            y0 = np.clip(((ys - CHART_PAD) * zoom).astype(int), 0, pix.h)
+            y1 = np.clip(((ys + h + CHART_PAD) * zoom).astype(int), 0, pix.h)
+            count = (total[np.ix_(y1, x1)] - total[np.ix_(y0, x1)]
+                     - total[np.ix_(y1, x0)] + total[np.ix_(y0, x0)])
+            free = np.argwhere(count == 0)
+            if len(free):
+                yi, xi = free[0]  # argwhere 依列排序：最上面那一列的最左邊
+                return fitz.Rect(xs[xi], ys[yi], xs[xi] + w, ys[yi] + h)
+        w -= 4
+    return None
+
+
+def add_chart(page, chart_path, log=print):
+    """在第一頁左上角的空白處放升降記號對照圖（solfege-chart.png）；放不下回傳 False，不硬放。"""
+    img = fitz.Pixmap(chart_path)
+    spot = chart_spot(page, img.width / img.height)
+    if spot is None:
+        log("升降記號對照圖：第一頁左上角沒有空位，沒有加")
+        return False
+    page.insert_image(spot, filename=chart_path)
+    log(f"升降記號對照圖：第一頁 x={spot.x0:.0f} y={spot.y0:.0f} 寬 {spot.width:.0f} 點")
+    return True
+
+
 def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
-             blank_key_change=True, debug=False, log=print, progress=None):
+             blank_key_change=True, chart=None, debug=False, log=print, progress=None):
     """主功能：讀 pdf_in、標上簡譜、存到 pdf_out。回傳摘要（給網頁或視窗程式顯示用）。
     檔案有問題（不是 PDF、壞掉、有密碼）時不存檔，原因放在回傳的 problem。
 
+    chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（回傳的 chart 是有沒有放上去）。
     log(文字)：一行訊息；progress(0～1, 文字)：進度（網頁、視窗程式顯示用，可省略）。"""
     def prog(frac, text):
         if progress:
@@ -981,10 +1028,11 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
                 draw_row(shape, ink, st, side, items, size)
                 total += len(items)
         shape.commit()
+    chart_added = add_chart(doc[0], chart, log) if chart else None  # 簡譜寫好再放，才不會蓋到數字
     doc.save(pdf_out, garbage=3, deflate=True)
     prog(1.0, "完成")
     log(f"完成：{total} 個數字 → {pdf_out}")
-    return dict(numbers=total, vocal=vocal_desc, fonts=sorted(fonts_seen),
+    return dict(numbers=total, vocal=vocal_desc, fonts=sorted(fonts_seen), chart=chart_added,
                 staves=sum(len(p["staves"]) for p in pages), images=image_pages, pages=len(pages),
                 blank_key_change=blank_key_change,
                 key_changes=[dict(before=a, at=b, page=pg, notes=cnt,
@@ -998,11 +1046,12 @@ def problem_message(result):
         return result["problem"]
     if result["staves"] == 0:
         if result.get("images"):
-            return "\n".join(["這份 PDF 是掃描或拍照的譜，沒辦法標。", "請用正式版的 PDF。"])
+            return "\n".join(["這份 PDF 是掃描或拍照的譜（整頁是圖片），沒有音符資料，沒辦法標。",
+                              "請找原始的打譜檔（Finale、MuseScore 等）重新匯出 PDF。"])
         return "\n".join(["這個 PDF 裡找不到五線譜。", SCORE_PDF_ONLY])
     if not result["fonts"]:  # 找到譜表、沒有認得的音樂字型：掃描的譜，或還不支援的打譜軟體
         return "\n".join(["找到五線譜，但讀不到音符。",
-                          "可能是掃描的譜，或是這份譜的格式還不支援，請把譜傳給維護的人看看。"])
+                          "可能是掃描的譜，或是用了還不支援的打譜軟體字型，請把譜傳給維護的人看看。"])
     if result["numbers"] == 0:
         return "讀到音符，但沒有標出任何數字，請把這份譜傳給維護的人看看。"
     return None
@@ -1016,12 +1065,13 @@ def main():
     ap.add_argument("--no-dots", action="store_true", help="不畫八度點（像手寫標註那樣只寫數字）")
     ap.add_argument("--vocal", help="指定每一行第幾個譜表是人聲，例如 1,2（自動判斷錯時用）")
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
+    ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
     out = args.out or args.pdf.rsplit(".", 1)[0] + "-簡譜.pdf"
     r = annotate(args.pdf, out, size=args.size, no_dots=args.no_dots, vocal_override=vocal,
-                 blank_key_change=not args.keep_key_change, debug=args.debug)
+                 blank_key_change=not args.keep_key_change, chart=args.chart, debug=args.debug)
     msg = problem_message(r)
     if msg and not r.get("problem"):  # problem 在 annotate 裡已經印過
         print(msg)

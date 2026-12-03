@@ -40,6 +40,7 @@
   .sizes { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
   .sizes label { gap: 6px; }
   .options input { width: 24px; height: 24px; flex: none; }
+  .chart-preview { display: block; width: min(100% - 34px, 300px); margin: 0 0 4px 34px; }
   #state { min-height: 1.6em; margin: 16px 0 8px; color: var(--muted); }
   progress { width: 100%; height: 14px; }
   #result { margin: 12px 0; }
@@ -80,6 +81,8 @@
       <label><input type="radio" name="size" value="9"> 大</label>
     </div>
     <label><input type="checkbox" id="blank" checked> 轉調的小節和前一小節留白（自己手寫）</label>
+    <label><input type="checkbox" id="chart"> 第一頁左上角附上升降記號對照圖</label>
+    <img class="chart-preview" src="solfege-chart.png" alt="升降記號對照圖：Do Re Mi Fa Sol La Ti 升半音、降半音的唱名">
   </div>
 
   <div id="state">第一次使用時，選好檔案後會先下載讀譜程式（約 25 MB），之後就快了。</div>
@@ -94,7 +97,7 @@
     <pre id="log"></pre>
   </details>
 
-  <p class="note">請用正式版的 PDF；掃描或拍照的譜沒辦法。<br>
+  <p class="note">簡譜數字只能標在打譜軟體直接匯出的 PDF 上；掃描或拍照的譜沒辦法標數字，但可以加升降記號對照圖。<br>
   目前已測試大譜可成功加簡譜</p>
 </main>
 
@@ -108,14 +111,19 @@
   const $ = (id) => document.getElementById(id);
   // 讀譜程式（約 25 MB）等使用者選了檔案才開始下載，打開網頁時不下載
   let worker = null;
-  let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "", currentFile = null;
+  let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "";
 
-  // 標完之後，在背景把原本的 PDF 存一份到教會共用雲端硬碟「02.詩譜」（gas/Code.js，用 Apps Script 部署）。
+  // 選了 PDF 就在背景把原檔存一份到教會共用雲端硬碟「02.詩譜」（gas/Code.js，用 Apps Script 部署），
+  // 不管標不標得出來都存，出錯的譜維護的人才拿得到。
   // 使用者畫面上不顯示；存不進去也不影響使用。換部署時這裡的網址要跟著換
   const SAVE_URL = "https://script.google.com/macros/s/AKfycbyIKanWuwNsGapPcCpyAnAAesH3af4ERpEOrQVQhXbaCStWPTa3o_tr_SI6oR22ZlI/exec";
+  const savedFiles = new Set(); // 同一個檔案換大小重做時，不用再送一次
   async function saveCopy(file) {
     try {
       if (file.size > 20 * 1024 * 1024) return; // Apps Script 那邊也只收 20 MB 以下
+      const key = file.name + "|" + file.size + "|" + file.lastModified;
+      if (savedFiles.has(key)) return;
+      savedFiles.add(key);
       const data = await new Promise((resolve, reject) => {
         const fr = new FileReader();
         fr.onload = () => resolve(String(fr.result).split(",")[1]);
@@ -170,7 +178,7 @@
 
   // 選檔時先看檔案開頭：不是 PDF 就直接提示，不用先下載讀譜程式。
   // staff2jianpu.py 的 open_pdf() 也有一樣的檢查，訊息要一起改
-  const SCORE_PDF_ONLY = "請用正式版的 PDF；掃描或拍照的譜沒辦法。";
+  const SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。";
   async function notPdf(file) {
     const b = new Uint8Array(await file.slice(0, 1024).arrayBuffer());
     for (let i = 0; i + 3 < b.length; i++) {
@@ -180,7 +188,7 @@
       (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) ||                  // JPG
       (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47);   // PNG
     return image ? "這是照片或圖片，不是 PDF。\n" + SCORE_PDF_ONLY
-                 : "這個檔案不是 PDF。\n請用正式版的 PDF（檔名結尾是 .pdf）。";
+                 : "這個檔案不是 PDF。\n請選打譜軟體（Finale、MuseScore 等）匯出的 PDF 檔（檔名結尾是 .pdf）。";
   }
 
   function startWorker() {
@@ -221,6 +229,7 @@
     if (!f || busy || waiting) return;
     const bad = await notPdf(f);
     if (bad) { showProblem(bad); return; }
+    saveCopy(f);
     if (!ready) {
       waiting = f;
       setPick(false);
@@ -244,11 +253,10 @@
     $("log").textContent = "";
     if (outUrl) { URL.revokeObjectURL(outUrl); outUrl = null; }
     currentName = file.name;
-    currentFile = file;
     setState("處理中：" + file.name);
     const bytes = await file.arrayBuffer();
     const size = Number(document.querySelector('input[name="size"]:checked').value);
-    worker.postMessage({ name: file.name, bytes, size, blank: $("blank").checked }, [bytes]);
+    worker.postMessage({ name: file.name, bytes, size, blank: $("blank").checked, chart: $("chart").checked }, [bytes]);
   }
 
   function finish(r, bytes) {
@@ -256,14 +264,23 @@
     setPick(true);
     $("bar").hidden = true;
     $("result").hidden = false;
-    // 打得開的 PDF 都存（包括掃描的譜，之後整理轉檔用）；壞掉、有密碼的不存
-    if (r.pages > 0 && currentFile) saveCopy(currentFile);
+    const base = currentName.replace(/\.pdf$/i, "");
+    if (r.problem && r.chart === true) {
+      // 標不出數字（掃描的譜等），但對照圖放上去了：照樣給下載，不跳提示框
+      setState("");
+      $("result").innerHTML = '<p class="ok">完成！已經在第一頁左上角加上升降記號對照圖。</p>' +
+        '<p class="bad">簡譜數字沒有標：\n' + esc(r.problem) + "</p>";
+      offerDownload(bytes, base + "-對照圖.pdf");
+      return;
+    }
     if (r.problem) {
-      showProblem(r.problem);
+      let text = r.problem;
+      if (r.chart_failed) text += "\n（升降記號對照圖也下載失敗，沒有加上。）";
+      else if (r.chart === false) text += "\n（第一頁左上角也沒有空位放升降記號對照圖。）";
+      showProblem(text);
       return;
     }
     setState("");
-    const name = currentName.replace(/\.pdf$/i, "") + "-簡譜.pdf";
     let html = '<p class="ok">完成！標了 ' + r.numbers + " 個數字。</p>";
     const hand = r.key_changes.filter((k) => k.notes > 0);
     if (r.blank_key_change && hand.length) {
@@ -271,7 +288,16 @@
         hand.map((k) => "<li>第 " + k.before + "–" + k.at + " 小節（第 " + k.page + " 頁）</li>").join("") +
         "</ul>";
     }
+    if (r.chart_failed) {
+      html += "<p>升降記號對照圖下載失敗，這次沒有加上。請確認網路後再做一次。</p>";
+    } else if (r.chart === false) {
+      html += "<p>第一頁左上角沒有空位，沒有加上升降記號對照圖。</p>";
+    }
     $("result").innerHTML = html;
+    offerDownload(bytes, base + "-簡譜.pdf");
+  }
+
+  function offerDownload(bytes, name) {
     outFile = new File([bytes], name, { type: "application/pdf" });
     outUrl = URL.createObjectURL(outFile);
     $("download").href = outUrl;

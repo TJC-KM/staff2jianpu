@@ -25,8 +25,21 @@ ready.then(
   (err) => post({ type: "error", text: "程式載入失敗：" + err }),
 );
 
+// 升降記號對照圖（約 250 KB）：第一次勾選時才下載，之後沿用
+let chartPng = null;
+async function loadChart() {
+  if (!chartPng) {
+    chartPng = fetch("solfege-chart.png")
+      .then((res) => (res.ok ? res.arrayBuffer() : null))
+      .catch(() => null);
+  }
+  const buf = await chartPng;
+  if (!buf) chartPng = null; // 下載失敗：下次再試
+  return buf;
+}
+
 self.onmessage = async (e) => {
-  const { bytes, size, blank } = e.data;
+  const { bytes, size, blank, chart } = e.data;
   let py;
   try {
     py = await ready;
@@ -35,19 +48,33 @@ self.onmessage = async (e) => {
   }
   try {
     py.FS.writeFile("/in.pdf", new Uint8Array(bytes));
+    let chartPath = ""; // 空字串 = 不放（不用 null：新版 Pyodide 的 null 不一定轉成 None）
+    let chartFailed = false;
+    if (chart) {
+      const buf = await loadChart();
+      if (buf) {
+        py.FS.writeFile("/chart.png", new Uint8Array(buf));
+        chartPath = "/chart.png";
+      } else {
+        chartFailed = true;
+      }
+    }
     py.globals.set("opt_size", Number(size) || 8);
     py.globals.set("opt_blank", !!blank);
+    py.globals.set("opt_chart", chartPath);
     py.globals.set("js_log", (text) => post({ type: "log", text }));
     py.globals.set("js_progress", (frac, text) => post({ type: "progress", frac, text }));
     const json = py.runPython(`
 import json, staff2jianpu
 r = staff2jianpu.annotate("/in.pdf", "/out.pdf", size=opt_size, blank_key_change=opt_blank,
-                          log=js_log, progress=js_progress)
+                          chart=opt_chart, log=js_log, progress=js_progress)
 r["problem"] = staff2jianpu.problem_message(r)
 json.dumps(r, ensure_ascii=False)
 `);
     const result = JSON.parse(json);
-    if (result.problem) {
+    result.chart_failed = chartFailed;
+    // 標不出數字（掃描的譜等）但對照圖有放上去：照樣給檔案下載
+    if (result.problem && result.chart !== true) {
       post({ type: "done", result });
     } else {
       const out = py.FS.readFile("/out.pdf");
@@ -56,7 +83,7 @@ json.dumps(r, ensure_ascii=False)
   } catch (err) {
     post({ type: "error", text: String(err).split("\n").slice(-3).join("\n") });
   } finally {
-    for (const f of ["/in.pdf", "/out.pdf"]) {
+    for (const f of ["/in.pdf", "/out.pdf", "/chart.png"]) {
       try { py.FS.unlink(f); } catch (_) { /* 沒有這個檔 */ }
     }
   }

@@ -3,7 +3,8 @@
 只適用於「向量 PDF」：打譜軟體直接輸出的 PDF（音符是字型符號，有精確座標）。
 支援的音樂字型：
 - Finale 舊版 Maestro 字型
-- SMuFL 標準字型：MuseScore（MScore、Leland）、Dorico（Bravura）、新版 Finale（Finale Maestro）
+- SMuFL 標準字型：MuseScore 3 以後（MScore、Leland）、Dorico（Bravura）、新版 Finale（Finale Maestro）
+- MuseScore 2 的 MScore 舊字型（整份用上面兩種都認不出符頭時才用）
 掃描檔（圖片）沒有這些資訊，不支援。
 
 用法：
@@ -13,6 +14,7 @@
 規則：
 - 人聲譜表：譜表大小不一時取小的那組（Finale 合唱譜慣例）；一樣大時取下方有中文歌詞的譜表
   （判斷錯可以用 --vocal 指定每一行的第幾個譜表，例如 --vocal 1,2）
+  大小不同但同一行裡沒有大小不同的譜表（總譜接分譜），或找不到中文歌詞時，改看譜表左邊的名稱（S.、Alto…）
 - 同一行譜上有兩個聲部時：上聲部（女高／男高）數字寫在譜表上方，下聲部（女低／男低）寫在下方
 - 只有一條旋律（齊唱）時只寫在上方
 - 被連結線連起來的第二個音不寫數字（包括跨行的連結線）
@@ -61,9 +63,23 @@ SMUFL = GlyphSet(
 )
 
 
-def glyph_set(font, text):
+# MuseScore 2 的 MScore 字型：也在私用區，但碼位不是 SMuFL（MuseScore 3 起才改成 SMuFL）
+MSCORE2 = GlyphSet(
+    "MuseScore 2 舊字型",
+    noteheads={"": "filled", "": "half", "": "whole"},
+    accidentals={"": -1, "": 0, "": 1, "": 2},
+    clefs={"": "treble", "": "treble8", "": "bass"},
+    rests={"": 1, "": 0, "": 0, "": 0, "": 0, "": 0},
+)
+MSCORE2_CHARS = set(MSCORE2.noteheads) | set(MSCORE2.clefs) | set(MSCORE2.rests) | set(MSCORE2.accidentals)
+
+
+def glyph_set(font, text, mscore2=False):
+    """mscore2：整份譜用上面兩種字型都讀不到符頭時才打開（見 annotate），讀得到的譜完全不受影響。"""
     if "Text" in font:  # MScoreText、BravuraText：表情記號、速度記號用的文字字型
         return None
+    if mscore2 and "MScore" in font and any(c in MSCORE2_CHARS for c in text):
+        return MSCORE2
     if any(0xE000 <= ord(c) <= 0xF8FF for c in text):
         return SMUFL
     if "Maestro" in font:
@@ -106,6 +122,7 @@ class Staff:
     role: int = 0  # 這一行裡第幾個人聲譜表（0 = 女聲／齊唱，1 = 男聲）
     lyrics: bool = False
     vocal: bool = False
+    part: str = ""  # 依譜表名稱認出的聲部（S／A／T／B）；空的就照譜號判斷
     start_arcs: list = field(default_factory=list)
     end_arcs: list = field(default_factory=list)
 
@@ -286,11 +303,23 @@ def attached(x, y1, y2, n):
     return (abs(x - n.x0) < 0.7 or abs(x - n.x1) < 0.7) and y1 - 1.3 <= n.y <= y2 + 1.3
 
 
-def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen):
+def has_noteheads(raw):
+    """這頁有沒有認得的符頭（不管在哪個譜表、大小）。"""
     for b in raw["blocks"]:
         for l in b.get("lines", []):
             for s in l["spans"]:
-                gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]))
+                text = "".join(ch["c"] for ch in s["chars"])
+                gs = glyph_set(s["font"], text)
+                if gs and any(c in gs.noteheads for c in text):
+                    return True
+    return False
+
+
+def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mscore2=False):
+    for b in raw["blocks"]:
+        for l in b.get("lines", []):
+            for s in l["spans"]:
+                gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]), mscore2)
                 if not gs:
                     continue
                 for ch in s["chars"]:
@@ -589,7 +618,10 @@ def jianpu(st, n, measure_acc):
 
 
 def part_of(st, side):
-    """高音譜表：上方 = 女高、下方 = 女低；低音譜表（或高音譜號下八度）：上方 = 男高、下方 = 男低。"""
+    """高音譜表：上方 = 女高、下方 = 女低；低音譜表（或高音譜號下八度）：上方 = 男高、下方 = 男低。
+    譜表名稱寫明是哪一部（S.、Alto…）的，照名稱。"""
+    if st.part:
+        return st.part
     clef = st.clefs[-1][1] if st.clefs else "treble"
     upper, lower = ("T", "B") if clef in ("bass", "treble8") else ("S", "A")
     return upper if side == "up" else lower
@@ -791,6 +823,12 @@ def choose_vocal(pages, vocal_override):
         return f"依指定：每一行的第 {'、'.join(map(str, sorted(vocal_override)))} 個譜表"
     sps = sorted(st.sp for st in all_staves)
     if sps[-1] - sps[0] > 0.25:  # 合唱譜表縮小（Finale 慣例）
+        # 同一行裡沒有大小不同的譜表（例如總譜後面接分譜），大小看不出人聲：譜表有寫名稱就照名稱
+        mixed = any(max(st.sp for st in s) - min(st.sp for st in s) > 0.25
+                    for p in pages for s in p["systems"])
+        desc = None if mixed else vocal_by_names(pages)
+        if desc:
+            return desc
         for st in all_staves:
             st.vocal = st.sp < sps[0] + 0.15
         return f"依譜表大小：線距 {sps[0]:.2f} 的譜表（鋼琴 {sps[-1]:.2f}）"
@@ -804,7 +842,49 @@ def choose_vocal(pages, vocal_override):
     sizes = sorted({n for n, _ in with_lyrics})
     desc = "；".join(f"{n} 個譜表的行取第 {'、'.join(str(i + 1) for c, i in sorted(with_lyrics) if c == n)} 個"
                     for n in sizes)
-    return f"依歌詞位置：{desc}" if desc else "找不到有歌詞的譜表"
+    if desc:
+        return f"依歌詞位置：{desc}"
+    return vocal_by_names(pages) or "找不到有歌詞的譜表"  # 沒有中文歌詞（例如英文譜）：照譜表名稱
+
+
+# 譜表左邊的名稱 → 聲部；空字串 = 是人聲，但看不出哪一部（照譜號判斷）
+VOICE_NAMES = {
+    "s": "S", "sop": "S", "soprano": "S", "女高": "S",
+    "a": "A", "alt": "A", "alto": "A", "女低": "A",
+    "t": "T", "ten": "T", "tenor": "T", "男高": "T",
+    "b": "B", "bass": "B", "男低": "B",
+    "sa": "", "tb": "", "satb": "", "choir": "", "chorus": "", "voice": "", "children": "",
+    "女聲": "", "男聲": "", "合唱": "", "齊唱": "", "詩班": "",
+}
+
+
+def staff_name(st, chars):
+    """譜表左邊印的名稱，轉小寫、去掉空白、句點、數字（「S.」→ s、「Tenor 1」→ tenor）。"""
+    name = "".join(c for x, y, c, f, size in sorted(chars, key=lambda ch: (round(ch[1]), ch[0]))
+                   if x < st.x0 - 0.5 and st.top - st.sp <= y <= st.bottom + 1.5 * st.sp)
+    return "".join(c for c in name if not (c.isspace() or c == "." or c.isdigit())).lower()
+
+
+def vocal_by_names(pages):
+    """有寫人聲名稱（S.、Alto、女高…）的譜表當人聲，其他不是。一個都沒有就回傳 None、什麼都不改。"""
+    named = []
+    for p in pages:
+        for sys_staves in p["systems"]:
+            for st in sys_staves:
+                name = staff_name(st, p["chars"])
+                if name in VOICE_NAMES:
+                    named.append((st, VOICE_NAMES[name]))
+    if not named:
+        return None
+    for p in pages:
+        for sys_staves in p["systems"]:
+            for st in sys_staves:
+                st.vocal = False
+    for st, part in named:
+        st.vocal = True
+        st.part = part
+    parts = sorted({part for _, part in named}, key=lambda x: "SATB".find(x))
+    return "依譜表名稱：" + "、".join(PART_NAMES.get(x, "人聲") for x in parts)
 
 
 SCORE_PDF_ONLY = "只能用打譜軟體（Finale、MuseScore 等）直接匯出的 PDF；掃描或拍照的譜沒辦法。"
@@ -916,6 +996,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     log(f"人聲譜表：{vocal_desc}")
 
     fonts_seen = set()
+    mscore2 = not any(has_noteheads(p["raw"]) for p in pages)
     for p in pages:
         for sys_staves in p["systems"]:
             role = 0
@@ -925,7 +1006,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
                     role += 1
         p["vocal"] = [st for st in p["staves"] if st.vocal]
         if p["vocal"]:
-            collect(p["staves"], p["vocal"], p["raw"], p["vlines"], curves(p["drawings"]), fonts_seen)
+            collect(p["staves"], p["vocal"], p["raw"], p["vlines"], curves(p["drawings"]), fonts_seen, mscore2)
     log(f"音樂字型：{'、'.join(sorted(fonts_seen)) or '沒有讀到音符'}")
 
     # 第一輪：算每個音的級數

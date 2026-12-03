@@ -5,10 +5,12 @@
 - 掃描或拍照的 PDF：一起打包的 Audiveris 先辨識音符，再用 scan2jianpu.py 標（每頁大約半分鐘）
 也可以把 PDF 拖到程式圖示上開啟（Windows，當成打譜軟體匯出的 PDF）。
 """
+import hashlib
 import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import tkinter as tk
@@ -57,6 +59,55 @@ def audiveris_path():
         if os.path.isfile(exe):
             return exe
     return scan2jianpu.find_audiveris(None)
+
+
+def ascii_base():
+    """路徑只有英文字的工作資料夾（C:\\ProgramData\\Staff2Jianpu），每個 Windows 使用者都能建"""
+    base = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Staff2Jianpu")
+    if base.isascii():
+        return base
+    return None
+
+
+def runnable_audiveris(exe):
+    """Windows 上 Audiveris（Java）的啟動程式，路徑裡有「系統語言編碼」沒有的字就說找不到 java.dll
+    （英文 Windows 遇到「五線譜加簡譜」、中文 Windows 遇到簡體字都會）。
+    路徑有非英文字時，在 ascii_base() 底下建一個連到 Audiveris 資料夾的連結（junction，不複製檔案），從那裡執行；
+    建不起來就照原路徑"""
+    if sys.platform != "win32" or exe is None or exe.isascii():
+        return exe
+    base = ascii_base()
+    if base is None:
+        return exe
+    folder = os.path.dirname(exe)
+    link = os.path.join(base, "audiveris-" + hashlib.sha1(folder.encode("utf-8")).hexdigest()[:10])  # 程式搬家就換一個
+    linked = os.path.join(link, os.path.basename(exe))
+    if not os.path.isfile(linked) and not os.path.lexists(link):
+        try:
+            os.makedirs(base, exist_ok=True)
+            subprocess.run(["cmd", "/c", "mklink", "/J", link, folder], stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=False,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError:
+            return exe
+    if os.path.isfile(linked):
+        return linked
+    return exe
+
+
+def ascii_temp():
+    """Audiveris 的命令列也一樣：暫存資料夾（在使用者名稱底下）有非英文字時，改用 ascii_base() 底下的 tmp"""
+    if sys.platform != "win32" or tempfile.gettempdir().isascii():
+        return
+    base = ascii_base()
+    if base is None:
+        return
+    folder = os.path.join(base, "tmp")
+    try:
+        os.makedirs(folder, exist_ok=True)
+        tempfile.tempdir = folder
+    except OSError:
+        pass
 
 
 def output_path(pdf, suffix="-簡譜"):
@@ -111,7 +162,7 @@ def self_check(report):
     lines.append(f"對照圖：{chart}（{'有' if os.path.exists(chart) else '沒有'}）")
     if not os.path.exists(chart):
         ok = False
-    exe = audiveris_path()
+    exe = runnable_audiveris(audiveris_path())
     lines.append(f"Audiveris：{exe}")
     if exe is None:
         ok = False
@@ -521,6 +572,8 @@ class App:
             self.q.put(("scan-reading", pages))
             started = time.time()
             limit = 120 + 60 * pages
+            exe = runnable_audiveris(exe)
+            ascii_temp()
             try:
                 omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit)
             except subprocess.TimeoutExpired:

@@ -28,6 +28,7 @@
 - **桌面版加讀掃描譜**（2026-12-03 發 v1.2）：負責人「桌面版的好處是可以不用等冠勉，處裡完就好了 所以要加掃描功能。 最終讓user可以從網頁版下載。」Audiveris 原封不動包進桌面版，在使用者的電腦上辨識，不經過收件服務、派工記錄，也不存到雲端。打譜軟體那條路的修正還是先上網頁版（推上 GitHub 就更新），桌面版要發新版才會有
 - 打包的做法 [程式]：
   - Windows 從 v1.2 起改成 onedir（一個資料夾，exe 旁邊有 `_internal`）：Audiveris 有 160 MB，onefile 每次開程式都要整包解開到暫存資料夾，太慢。Audiveris 用 `msiexec /a` 只解開不安裝，放在 `_internal\Audiveris\`；用的是主控台版（windowsConsole），`run_audiveris()` 用不開視窗的方式呼叫
+  - 🚨 Windows 上 Audiveris（Java）的啟動程式讀不了「系統語言編碼」沒有的字：路徑有這種字就說「could not find java.dll」（2026-12-03 GitHub 的英文 Windows 打包檢查時遇到，程式資料夾叫「五線譜加簡譜」；這台中文 Windows 測簡體字的資料夾也一樣）。所以桌面版發現 Audiveris 的路徑有非英文字，就在 `C:\ProgramData\Staff2Jianpu\` 建一個連到它的資料夾連結（junction，不複製檔案）再從那裡執行；暫存資料夾（在使用者名稱底下）有非英文字時也改用那裡的 `tmp`（`app_gui.py` 的 `runnable_audiveris()`、`ascii_temp()`）。使用者電腦上多出這個資料夾是正常的，刪掉下次會再建
   - Mac 的 Audiveris.app 放在 `五線譜加簡譜.app/Contents/Helpers/`，放好再把整個 app 重新做本機簽章（`codesign --sign -`），不然簽章對不上、打不開
   - 🔧 Mac 版讀掃描譜只在 GitHub 的打包主機上跑過 `--check`，還沒在真的 Mac 上試過。從網路下載的 app 有隔離標記，裡面附的 Audiveris 能不能直接執行要實機確認；跑不起來時程式會請使用者改用網頁版送出
   - 下載檔約 170 MB（v1.1 約 85 MB）

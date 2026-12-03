@@ -1,4 +1,5 @@
 # 打包桌面版：推上 v 開頭的標籤（例如 v1.0）就自動打包，放到 GitHub 的 Releases。
+# main 上改到桌面版、打包相關的檔案也會打包檢查一次（不發 Release），推標籤前先確定打包得起來。
 # 也可以在 GitHub 網頁的 Actions →「打包桌面版」→ Run workflow 手動執行（結果在該次執行的 Artifacts）。
 # v1.2 起一起包進讀掃描譜用的 Audiveris（AGPL，沒有修改），桌面版自己就能標掃描的譜，不用等排程。
 name: 打包桌面版
@@ -6,6 +7,14 @@ name: 打包桌面版
 on:
   push:
     tags: ["v*"]
+    branches: [main]
+    paths:  # 只對 main 有效；推標籤一律打包
+      - app_gui.py
+      - staff2jianpu.py
+      - scan2jianpu.py
+      - requirements.txt
+      - solfege-chart.png
+      - .github/workflows/build.yml
   workflow_dispatch:
 
 permissions:
@@ -102,13 +111,22 @@ jobs:
         shell: bash
         run: grep -rqa "solfege-chart.png" build/
 
-      # 打包好的程式自己檢查：對照圖、Audiveris 找不找得到、能不能執行（app_gui.py 的 self_check()）
+      # 打包好的程式自己檢查：對照圖、Audiveris 找不找得到、能不能執行（app_gui.py 的 self_check()）。
+      # 結果也寫成註記（::notice::）：執行紀錄要管理權限才能下載，註記在 API 誰都看得到
       - name: 檢查打包好的程式（Windows）
         if: runner.os == 'Windows'
         run: |
+          $help = & "dist/五線譜加簡譜/_internal/Audiveris/Audiveris.exe" -help 2>&1 | Select-Object -First 4
+          $helpCode = $LASTEXITCODE
+          $global:LASTEXITCODE = 0
+          Write-Output ("::notice title=Audiveris 直接跑 -help（結束碼 $helpCode）::" + (($help -join " / ") -replace "%", "%25"))
           $p = Start-Process "dist/五線譜加簡譜/五線譜加簡譜.exe" -ArgumentList "--check", "`"$PWD\check.txt`"" -Wait -PassThru
-          Get-Content -Encoding utf8 check.txt
-          if ($p.ExitCode -ne 0) { throw "檢查沒通過（結束碼 $($p.ExitCode)）" }
+          $code = $p.ExitCode
+          $text = "沒有產生 check.txt"
+          if (Test-Path check.txt) { $text = Get-Content -Raw -Encoding utf8 check.txt }
+          Write-Output $text
+          Write-Output ("::notice title=檢查結果（結束碼 $code）::" + ($text -replace "%", "%25" -replace "`r", "" -replace "`n", "%0A"))
+          if ($code -ne 0) { throw "檢查沒通過（結束碼 $code）" }
 
       - name: 檢查打包好的程式（Mac）
         if: runner.os == 'macOS'
@@ -116,6 +134,7 @@ jobs:
           status=0
           "dist/五線譜加簡譜.app/Contents/MacOS/五線譜加簡譜" --check "$PWD/check.txt" || status=$?
           cat check.txt
+          echo "::notice title=檢查結果（結束碼 $status）::$(sed 's/%/%25/g' check.txt | awk '{printf "%s%%0A", $0}')"
           exit $status
 
       - name: 自我檢查（標一份測試譜）

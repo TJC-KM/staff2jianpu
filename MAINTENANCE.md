@@ -22,7 +22,7 @@
 | 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好推上 `main` 就生效（約 1 分鐘；瀏覽器可能快取 10 分鐘，重新整理就好） | — |
 | 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.2` → `git push origin v1.2`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。圖檔、Audiveris 沒包進去或跑不起來 → 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
-| 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天） | — |
+| 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天）。main 上改到 `app_gui.py`、`staff2jianpu.py`、`scan2jianpu.py`、`requirements.txt`、對照圖、`build.yml` 也會自動打包檢查一次（不發 Release），推標籤前先看這次有沒有成功。檢查結果寫成執行頁面上的註記（notice），沒有管理權限也看得到 | — |
 
 - 2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖）
 - **桌面版加讀掃描譜**（2026-12-03 發 v1.2）：負責人「桌面版的好處是可以不用等冠勉，處裡完就好了 所以要加掃描功能。 最終讓user可以從網頁版下載。」Audiveris 原封不動包進桌面版，在使用者的電腦上辨識，不經過收件服務、派工記錄，也不存到雲端。打譜軟體那條路的修正還是先上網頁版（推上 GitHub 就更新），桌面版要發新版才會有
@@ -31,6 +31,7 @@
   - Mac 的 Audiveris.app 放在 `五線譜加簡譜.app/Contents/Helpers/`，放好再把整個 app 重新做本機簽章（`codesign --sign -`），不然簽章對不上、打不開
   - 🔧 Mac 版讀掃描譜只在 GitHub 的打包主機上跑過 `--check`，還沒在真的 Mac 上試過。從網路下載的 app 有隔離標記，裡面附的 Audiveris 能不能直接執行要實機確認；跑不起來時程式會請使用者改用網頁版送出
   - 下載檔約 170 MB（v1.1 約 85 MB）
+- 網頁最下面的「電腦版」下載（`index.html` 的 `#desktop`）連到 Releases 的 `latest/download/jianpu-*.zip`，永遠是最新版，發新版不用改網頁。用瀏覽器的 User-Agent 判斷，手機、平板不顯示（iPad 的 Safari 會說自己是 Mac，再看能不能觸控）；Mac 的把 Mac 版排前面。掃描那一區在電腦上多一行「下載電腦版」的提示。🚨 下載檔改名（`jianpu-Windows.zip`、`jianpu-Mac.zip`）的話網頁的連結要一起改，不然按了是 404
 - 桌面版**不會自動更新**：發了新版要通知大家重新下載
 - 網頁版用的 Pyodide 版本寫在 `worker.js` 最上面（目前 0.29.5，它內建讀 PDF 的 PyMuPDF）。🚨 不要直接換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版會整個不能用
 - 舊的 Intel Mac 沒有桌面版（GitHub 的 Mac 打包主機是 Apple 晶片）

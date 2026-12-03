@@ -59,6 +59,20 @@
   #alert-text { margin: 0 0 18px; white-space: pre-line; }
   .scan { margin-top: 36px; padding-top: 20px; border-top: 2px solid var(--line); }
   .scan h2 { font-size: 24px; margin: 0 0 8px; }
+  .scan-intro { margin: 0 0 10px; }
+  .scan-times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .scan-time {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 10px 8px 12px; text-align: center;
+  }
+  .scan-time .icon {
+    display: block; width: 34px; height: 34px; margin: 2px auto 2px;
+    fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
+  }
+  .scan-time b { display: block; font-size: 22px; }
+  .scan-time.mail .icon, .scan-time.mail b { color: var(--blue); }
+  .scan-time.line .icon, .scan-time.line b { color: #06a046; }
+  .scan-after { color: var(--muted); font-size: 16px; margin: 8px 0 12px; }
   .field { display: block; margin: 12px 0 0; }
   .field input {
     display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
@@ -115,7 +129,19 @@
   <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
   <section class="scan">
     <h2>掃描的譜（試用）</h2>
-    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 Email 或 LINE 小幫手傳給您：Email 大約 1 小時內，LINE 大約 2 小時內（處理的電腦沒開時會晚一點）。如果沒收到，請洽冠勉。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+    <p class="scan-intro">掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再傳給您：</p>
+    <div class="scan-times">
+      <div class="scan-time mail">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
+        Email<b>大約 1 小時</b>
+      </div>
+      <div class="scan-time line">
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4a2 2 0 0 1-2-2z"/></svg>
+        LINE 小幫手<b>大約 2 小時</b>
+      </div>
+    </div>
+    <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。</p>
+    <p class="tip">⚠️ 電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
     <label class="field">名字（含姓氏）
       <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
     </label>

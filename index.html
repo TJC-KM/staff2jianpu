@@ -57,22 +57,50 @@
   }
   dialog::backdrop { background: rgba(0, 0, 0, .45); }
   #alert-text { margin: 0 0 18px; white-space: pre-line; }
-  .scan { margin-top: 36px; padding-top: 20px; border-top: 2px solid var(--line); }
-  .scan h2 { font-size: 24px; margin: 0 0 8px; }
-  .scan-intro { margin: 0 0 10px; }
-  .scan-times { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-  .scan-time {
-    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
-    padding: 10px 8px 12px; text-align: center;
-  }
-  .scan-time .icon {
-    display: block; width: 34px; height: 34px; margin: 2px auto 2px;
+  .svg-icon {
+    width: 28px; height: 28px; flex: none;
     fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round;
   }
-  .scan-time b { display: block; font-size: 22px; }
-  .scan-time.mail .icon, .scan-time.mail b { color: var(--blue); }
-  .scan-time.line .icon, .scan-time.line b { color: #06a046; }
-  .scan-after { color: var(--muted); font-size: 16px; margin: 8px 0 12px; }
+  .line-color { color: #06a046; }
+  .mail-color { color: var(--blue); }
+  /* 掃描的譜：整塊淡藍底卡片，跟上面的「選擇 PDF 檔」分開 */
+  .scan {
+    margin-top: 40px; padding: 18px 16px 16px; border-radius: 16px;
+    background: #eef4ff; border: 2px solid #c8d9f8;
+  }
+  .scan-kicker { margin: 0; color: var(--blue); font-size: 15px; font-weight: bold; }
+  .scan h2 { font-size: 24px; margin: 0 0 8px; display: flex; align-items: center; gap: 8px; }
+  .badge { font-size: 14px; font-weight: normal; color: #fff; background: #d97000; border-radius: 999px; padding: 1px 10px; }
+  .scan-intro { margin: 0 0 12px; }
+  .step { font-weight: bold; margin: 18px 0 8px; }
+  .ways { display: grid; gap: 8px; }
+  .way {
+    display: flex; align-items: center; gap: 12px; padding: 10px 14px; cursor: pointer;
+    background: var(--card); border: 2px solid var(--line); border-radius: 12px;
+  }
+  .way.on { border-color: var(--blue); box-shadow: 0 0 0 2px rgba(26, 95, 208, .15); }
+  .way input { width: 24px; height: 24px; flex: none; margin: 0; }
+  .way .text { flex: 1; font-size: 20px; }
+  .way small { display: block; color: var(--muted); font-size: 15px; line-height: 1.3; }
+  .pair { display: flex; flex: none; width: 28px; flex-direction: column; align-items: center; }
+  .pair .svg-icon { width: 18px; height: 18px; }
+  .scan-after { color: var(--muted); font-size: 15px; margin: 8px 0 0; }
+  #scan-no-way { color: var(--muted); margin: 0; }
+  /* 送出後的提示框 */
+  .done-head { text-align: center; margin: 0 0 14px; }
+  .done-check { width: 60px; height: 60px; color: var(--green); }
+  .done-title { font-size: 26px; font-weight: bold; margin: 2px 0 0; }
+  .done-file { color: var(--muted); font-size: 17px; margin: 0; word-break: break-all; }
+  .done-rows { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; }
+  .done-rows li {
+    display: flex; gap: 10px; align-items: flex-start;
+    background: #f3f5f8; border-radius: 10px; padding: 10px 12px; font-size: 18px; line-height: 1.5;
+  }
+  .done-rows .svg-icon { margin-top: 2px; }
+  .done-rows b { display: block; word-break: break-all; }
+  .done-rows small { color: var(--muted); font-size: 16px; }
+  .done-note { font-size: 16px; color: var(--muted); margin: 0 0 16px; }
+  #done-warn { font-size: 17px; }
   .field { display: block; margin: 12px 0 0; }
   .field input {
     display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
@@ -127,29 +155,53 @@
   目前已測試大譜可成功加簡譜</p>
 
   <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
-  <section class="scan">
-    <h2>掃描的譜（試用）</h2>
-    <p class="scan-intro">掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再傳給您：</p>
-    <div class="scan-times">
-      <div class="scan-time mail">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg>
-        Email<b>大約 1 小時</b>
-      </div>
-      <div class="scan-time line">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4a2 2 0 0 1-2-2z"/></svg>
-        LINE 小幫手<b>大約 2 小時</b>
-      </div>
+  <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+    <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+    <symbol id="i-line" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H10l-5 4v-4a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m7.5 12.5 3 3 6-6.5"/></symbol>
+  </svg>
+  <section class="scan" aria-labelledby="scan-title">
+    <p class="scan-kicker">另一個功能</p>
+    <h2 id="scan-title">掃描的譜 <span class="badge">試用</span></h2>
+    <p class="scan-intro">手上只有掃描成 PDF 的譜？傳給我們用電腦辨識、標好簡譜，再傳給您。</p>
+    <p class="tip">⚠️ 電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+
+    <p class="step">① 標好後要怎麼傳給您？</p>
+    <div class="ways" role="radiogroup" aria-label="標好後要怎麼傳給您">
+      <label class="way"><input type="radio" name="scan-way" value="LINE">
+        <svg class="svg-icon line-color" aria-hidden="true"><use href="#i-line"/></svg>
+        <span class="text">LINE 小幫手<small>大約 2 小時內</small></span>
+      </label>
+      <label class="way"><input type="radio" name="scan-way" value="Email">
+        <svg class="svg-icon mail-color" aria-hidden="true"><use href="#i-mail"/></svg>
+        <span class="text">Email<small>大約 1 小時內</small></span>
+      </label>
+      <label class="way"><input type="radio" name="scan-way" value="both">
+        <span class="pair" aria-hidden="true">
+          <svg class="svg-icon line-color"><use href="#i-line"/></svg>
+          <svg class="svg-icon mail-color"><use href="#i-mail"/></svg>
+        </span>
+        <span class="text">兩個都要<small>LINE、Email 都會收到</small></span>
+      </label>
     </div>
     <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。</p>
-    <p class="tip">⚠️ 電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
-    <label class="field">名字（含姓氏）
-      <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
-    </label>
-    <p class="hint">用 LINE 收的話，要先加 LINE 小幫手好友，傳一個貼圖給它。</p>
-    <label class="field">Email
-      <input id="scan-email" type="email" autocomplete="email" inputmode="email" placeholder="可以不填">
-    </label>
-    <p class="hint">名字和 Email 至少填一個。數字大小、轉調留白照上面的設定。</p>
+
+    <p class="step">② 填收件資料</p>
+    <p id="scan-no-way">請先在 ① 選好要怎麼收。</p>
+    <div id="scan-line-box" hidden>
+      <label class="field">名字（含姓氏）
+        <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
+      </label>
+      <p class="hint">要先加 LINE 小幫手好友，傳一個貼圖給它。</p>
+    </div>
+    <div id="scan-email-box" hidden>
+      <label class="field">Email
+        <input id="scan-email" type="email" autocomplete="email" inputmode="email" placeholder="例如：name@gmail.com">
+      </label>
+    </div>
+
+    <p class="step">③ 選掃描的 PDF 檔送出</p>
+    <p class="hint">數字大小、轉調留白照上面的設定。</p>
     <label class="big-btn" id="scan-pick" role="button" aria-disabled="false">
       選擇掃描的 PDF 檔送出
       <input type="file" id="scan-file" accept="application/pdf,.pdf" hidden>
@@ -162,6 +214,19 @@
 <dialog id="alert">
   <p id="alert-text"></p>
   <button class="big-btn" id="alert-ok">知道了</button>
+</dialog>
+
+<!-- 掃描的譜送出後的提示框：內容由 showScanDone() 填 -->
+<dialog id="scan-done" aria-labelledby="done-title">
+  <div class="done-head">
+    <svg class="svg-icon done-check" aria-hidden="true"><use href="#i-check"/></svg>
+    <p class="done-title" id="done-title">已經收到</p>
+    <p class="done-file" id="done-file"></p>
+  </div>
+  <p class="tip" id="done-warn" hidden></p>
+  <ul class="done-rows" id="done-rows"></ul>
+  <p class="done-note">會收到兩份：一份有橘色記號，方便核對；一份沒有，方便印出來手寫。沒收到請洽冠勉。</p>
+  <button class="big-btn" id="done-ok">知道了</button>
 </dialog>
 
 <script src="share-link.js" data-title="五線譜加簡譜" data-emoji="🎵"></script>
@@ -381,11 +446,45 @@
   const SCAN_FAILED = "送出失敗，請確認網路連線，稍後再試一次。";
   let scanBusy = false;
 
-  // 名字、Email 記在這支手機上，下次不用再打
+  // 收件方式、名字、Email 記在這支手機上，下次不用再選、再打
   try {
     $("scan-line").value = localStorage.getItem("scan-line") || "";
     $("scan-email").value = localStorage.getItem("scan-email") || "";
+    const saved = localStorage.getItem("scan-way");
+    const radio = document.querySelector('input[name="scan-way"][value="' + saved + '"]');
+    if (radio) radio.checked = true;
   } catch (err) { /* 不能用 localStorage 就每次打 */ }
+
+  // 選了哪一種收件方式（LINE、Email、both），還沒選是空字串
+  function scanWay() {
+    const checked = document.querySelector('input[name="scan-way"]:checked');
+    if (!checked) return "";
+    return checked.value;
+  }
+
+  // 依收件方式只顯示要填的欄位
+  function showWayFields() {
+    const way = scanWay();
+    document.querySelectorAll(".way").forEach((el) => {
+      el.classList.toggle("on", el.querySelector("input").checked);
+    });
+    $("scan-no-way").hidden = way !== "";
+    $("scan-line-box").hidden = !(way === "LINE" || way === "both");
+    $("scan-email-box").hidden = !(way === "Email" || way === "both");
+  }
+  document.querySelectorAll('input[name="scan-way"]').forEach((el) => {
+    el.addEventListener("change", showWayFields);
+  });
+  showWayFields();
+
+  // 還沒選方式、該填的沒填：回傳要提醒的話；都好了回傳空字串
+  function scanProblem() {
+    const way = scanWay();
+    if (!way) return "請先選標好後要用 LINE 還是 Email 傳給您。";
+    if (way !== "Email" && !$("scan-line").value.trim()) return "請填您的名字（含姓氏）。";
+    if (way !== "LINE" && !$("scan-email").value.trim()) return "請填您的 Email。";
+    return "";
+  }
 
   function setScanState(text, cls) {
     $("scan-state").textContent = text;
@@ -412,12 +511,60 @@
     return text;
   }
 
-  // 沒填名字也沒填 Email：先提醒，不打開選檔
+  function iconSvg(id, cls) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("class", "svg-icon " + cls);
+    svg.setAttribute("aria-hidden", "true");
+    const use = document.createElementNS(ns, "use");
+    use.setAttribute("href", "#" + id);
+    svg.appendChild(use);
+    return svg;
+  }
+
+  // 提示框裡的一行：圖示、粗體標題、灰色小字
+  function doneRow(id, cls, title, detail) {
+    const li = document.createElement("li");
+    li.appendChild(iconSvg(id, cls));
+    const span = document.createElement("span");
+    const b = document.createElement("b");
+    b.textContent = title;
+    const small = document.createElement("small");
+    small.textContent = detail;
+    span.appendChild(b);
+    span.appendChild(small);
+    li.appendChild(span);
+    return li;
+  }
+
+  // 送出成功：綠色打勾的提示框，一行一行列出會怎麼傳回來（舊的瀏覽器沒有 <dialog> 就用 alert）
+  function showScanDone(name, r, lineName, email) {
+    const d = $("scan-done");
+    if (typeof d.showModal !== "function") { alert(scanDoneText(name, r, lineName, email)); return; }
+    let file = "〈" + name + "〉";
+    if (r.ahead > 0) file += "，前面還有 " + r.ahead + " 份";
+    $("done-file").textContent = file;
+    $("done-warn").textContent = r.note ? "⚠️ " + r.note : "";
+    $("done-warn").hidden = !r.note;
+    const rows = $("done-rows");
+    rows.textContent = "";
+    if (r.ways.indexOf("LINE") >= 0) {
+      rows.appendChild(doneRow("i-line", "line-color", "LINE 小幫手傳給「" + lineName + "」", "大約 2 小時內，會傳兩則"));
+    }
+    if (r.ways.indexOf("Email") >= 0) {
+      rows.appendChild(doneRow("i-mail", "mail-color", "寄到 " + email, "大約 1 小時內，會寄兩封"));
+    }
+    d.showModal();
+  }
+  $("done-ok").addEventListener("click", () => $("scan-done").close());
+
+  // 還沒選方式、該填的沒填：先提醒，不打開選檔
   $("scan-pick").addEventListener("click", (e) => {
     if (scanBusy) { e.preventDefault(); return; }
-    if (!$("scan-line").value.trim() && !$("scan-email").value.trim()) {
+    const problem = scanProblem();
+    if (problem) {
       e.preventDefault();
-      showAlert("請先填名字（含姓氏）或 Email，標好才能傳給您。");
+      showAlert(problem);
     }
   });
   $("scan-pick").addEventListener("keydown", (e) => {
@@ -429,8 +576,12 @@
     const f = e.target.files[0];
     e.target.value = "";
     if (!f || scanBusy) return;
-    const lineName = $("scan-line").value.trim();
-    const email = $("scan-email").value.trim();
+    const way = scanWay();
+    // 只送選了的那種：沒選 LINE 就不送名字，沒選 Email 就不送 Email
+    let lineName = "";
+    let email = "";
+    if (way !== "Email") lineName = $("scan-line").value.trim();
+    if (way !== "LINE") email = $("scan-email").value.trim();
     if (await notPdf(f)) {
       showAlert("這個檔案不是 PDF。\n請先把譜掃描成 PDF 檔（檔名結尾是 .pdf）再送。");
       return;
@@ -453,12 +604,12 @@
       const r = await res.json();
       if (r.ok) {
         try {
-          localStorage.setItem("scan-line", lineName);
-          localStorage.setItem("scan-email", email);
+          localStorage.setItem("scan-way", way);
+          localStorage.setItem("scan-line", $("scan-line").value.trim());
+          localStorage.setItem("scan-email", $("scan-email").value.trim());
         } catch (err) { /* 記不住也沒關係 */ }
-        const text = scanDoneText(f.name, r, lineName, email);
-        setScanState(text, "ok");
-        showAlert(text);
+        setScanState(scanDoneText(f.name, r, lineName, email), "ok");
+        showScanDone(f.name, r, lineName, email);
       } else if (r.refused) {
         setScanState(r.error, "bad");
         showAlert(r.error);

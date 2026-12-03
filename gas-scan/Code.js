@@ -81,11 +81,11 @@ function submit(body) {
       lineId = ids[0];
     } else {
       let why = 'LINE 小幫手的名單裡找不到「' + lineName + '」';
-      let fix = '請確認名字（含姓氏）沒有打錯。還沒加 LINE 小幫手的話，請先加好友、傳一個貼圖給它，等名單更新後再送；或改填 Email。';
+      let fix = '請確認名字（含姓氏）沒有打錯。還沒加 LINE 小幫手的話，請先加好友、傳一個貼圖給它，等名單更新後再送；或改用 Email 收。';
       let later = '下次要用 LINE 收，請先加 LINE 小幫手好友、傳一個貼圖給它。';
       if (ids.length > 1) {
         why = 'LINE 小幫手的名單裡有不只一位「' + lineName + '」';
-        fix = '請改填 Email。';
+        fix = '請改用 Email 收。';
         later = '';
       }
       if (!email) refuse(why + '。\n' + fix);

@@ -16,6 +16,7 @@ Audiveris 是 Java 程式，只能在電腦上跑（網頁版不行），目前�
 """
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,36 @@ def run_audiveris(exe, pdf, log, timeout=None):
             return None
         with open(omr, "rb") as f:
             return f.read()
+
+
+def user_notes(lines):
+    """annotate_scan 的紀錄裡，要請使用者核對、自己手寫的那幾行（排程處理、桌面版共用）"""
+    keep = []
+    for text in lines:
+        if text.startswith("轉調：") or "請核對" in text or "認不出" in text:
+            keep.append(text)
+        elif "橘色" in text:
+            keep.append(short_places(text))
+    return keep
+
+
+def short_places(text):
+    """「沒把握的音：3 個：第 7 小節（第 1 頁）、第 7 小節（第 1 頁）、第 9 小節（第 2 頁）」
+    → 「沒把握的音：3 個：第 1 頁第 7 小節；第 2 頁第 9 小節」（同一小節好幾個音只寫一次）"""
+    head, sep, places = text.rpartition("個：")
+    if not sep:
+        return text
+    pages = {}
+    for bar, page in re.findall(r"第 (\d+) 小節（第 (\d+) 頁）", places):
+        bars = pages.setdefault(int(page), [])
+        if int(bar) not in bars:
+            bars.append(int(bar))
+    if not pages:
+        return text
+    parts = []
+    for page in sorted(pages):
+        parts.append(f"第 {page} 頁第 " + "、".join(str(b) for b in sorted(pages[page])) + " 小節")
+    return head + sep + "；".join(parts)
 
 
 def bounds(el):

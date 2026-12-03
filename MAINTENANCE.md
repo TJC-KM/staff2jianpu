@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.1） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.2，裡面一起包了讀掃描譜用的 Audiveris） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -21,10 +21,16 @@
 | 網址 jianpu.liming-tjc.org 🔧 | Cloudflare 的 liming-tjc.org →「DNS」：CNAME 記錄，名稱 `jianpu`、目標 `tjc-km.github.io`、Proxy 狀態「僅限 DNS」（灰色雲）。GitHub 那邊是「Settings → Pages → Custom domain」，設定後會自動在 repo 產生 `CNAME` 檔 | DNS 記錄被刪 → 網址打不開。改成橘色雲（Proxy）→ GitHub 發不出 HTTPS 憑證，過期後網址會有安全警告。🚨 刪掉 `CNAME` 檔 → 網址失效，退回 tjc-km.github.io/staff2jianpu |
 | 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好推上 `main` 就生效（約 1 分鐘；瀏覽器可能快取 10 分鐘，重新整理就好） | — |
-| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.2` → `git push origin v1.2`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去，打包時會檢查 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。圖檔沒包進去 → 打包失敗（「確認對照圖有包進去」那一步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」 |
+| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.2` → `git push origin v1.2`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。圖檔、Audiveris 沒包進去或跑不起來 → 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
 | 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天） | — |
 
-- 目前以網頁版為主：2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖），之後一樣不主動發新版。改程式只要推上 GitHub，網頁版就更新了
+- 2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖）
+- **桌面版加讀掃描譜**（2026-12-03 發 v1.2）：負責人「桌面版的好處是可以不用等冠勉，處裡完就好了 所以要加掃描功能。 最終讓user可以從網頁版下載。」Audiveris 原封不動包進桌面版，在使用者的電腦上辨識，不經過收件服務、派工記錄，也不存到雲端。打譜軟體那條路的修正還是先上網頁版（推上 GitHub 就更新），桌面版要發新版才會有
+- 打包的做法 [程式]：
+  - Windows 從 v1.2 起改成 onedir（一個資料夾，exe 旁邊有 `_internal`）：Audiveris 有 160 MB，onefile 每次開程式都要整包解開到暫存資料夾，太慢。Audiveris 用 `msiexec /a` 只解開不安裝，放在 `_internal\Audiveris\`；用的是主控台版（windowsConsole），`run_audiveris()` 用不開視窗的方式呼叫
+  - Mac 的 Audiveris.app 放在 `五線譜加簡譜.app/Contents/Helpers/`，放好再把整個 app 重新做本機簽章（`codesign --sign -`），不然簽章對不上、打不開
+  - 🔧 Mac 版讀掃描譜只在 GitHub 的打包主機上跑過 `--check`，還沒在真的 Mac 上試過。從網路下載的 app 有隔離標記，裡面附的 Audiveris 能不能直接執行要實機確認；跑不起來時程式會請使用者改用網頁版送出
+  - 下載檔約 170 MB（v1.1 約 85 MB）
 - 桌面版**不會自動更新**：發了新版要通知大家重新下載
 - 網頁版用的 Pyodide 版本寫在 `worker.js` 最上面（目前 0.29.5，它內建讀 PDF 的 PyMuPDF）。🚨 不要直接換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版會整個不能用
 - 舊的 Intel Mac 沒有桌面版（GitHub 的 Mac 打包主機是 Apple 晶片）
@@ -146,7 +152,7 @@
 `scan2jianpu.py`：掃描、拍照的譜沒有音符資料，先用 **Audiveris**（免費的樂譜辨識程式）認出每個符頭的位置和高低，再用 `staff2jianpu.py` 的算法算簡譜，數字直接標在**原本的掃描頁**上，跟詩班手上那份一模一樣。
 
 - 另一支程式，不改 `staff2jianpu.py`，只借用它算簡譜、分聲部、擺數字的函式。🚨 所以改了 `staff2jianpu.py` 裡這些函式（`assign_voices`、`jianpu`、`draw_row`、`match_line_break_ties`…），這支也會跟著變
-- Audiveris 是 Java 程式，瀏覽器跑不了。網頁上**另外做一個按鈕**「選擇掃描的 PDF 檔送出」（照負責人的決定，不塞進原本的「選擇 PDF 檔」），送出後由負責人的筆電排程處理，見上面「掃描的譜排隊處理」
+- Audiveris 是 Java 程式，瀏覽器跑不了。網頁上**另外做一個按鈕**「選擇掃描的 PDF 檔送出」（照負責人的決定，不塞進原本的「選擇 PDF 檔」），送出後由負責人的筆電排程處理，見上面「掃描的譜排隊處理」。桌面版 v1.2 起把 Audiveris 一起打包，在使用者自己的電腦上跑（見上面「帳號與部署」）
 - **先不架伺服器**（2026-12-03 負責人決定）：網頁版選了 PDF 本來就會存一份到「02.詩譜」，掃描的譜由維護的人在自己電腦上跑這支程式，標好再交給詩班。實際用一陣子、看詩班的反應再決定要不要架。同一天改成網頁收件、筆電每小時排程處理（還是不架伺服器）
   - 那時想過的方案（費用是粗估，沒在伺服器上測過）：Cloudflare Containers（Workers 付費方案每月 5 美元，內含額度約夠每月 50 份 10 頁的譜；教會其他 Worker 也在 Cloudflare，傾向用這個）、Google Cloud Run（免費額度夠用，但要綁信用卡）、Hugging Face Spaces（免費，但 48 小時沒人用會睡著）、一台一直開著的電腦
   - 那時在筆電（8 執行緒）實測：5 頁約 110 秒，記憶體最多約 1 GB
@@ -251,7 +257,7 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 | 檔案 | 內容 |
 |---|---|
 | `staff2jianpu.py` | 核心程式（網頁版、桌面版共用）。`annotate()` 是主功能，`problem_message()` 產生給使用者看的錯誤說明，`add_chart()` 放對照圖 |
-| `app_gui.py` | 桌面版視窗（tkinter，Windows、Mac 共用） |
+| `app_gui.py` | 桌面版視窗（tkinter，Windows、Mac 共用）：第一個畫面選設定、點譜的種類，第二個畫面顯示處理中和結果。掃描的譜呼叫一起打包的 Audiveris（`audiveris_path()`），再用 `scan2jianpu.annotate_scan()` 標。`--check 報告檔` 給打包檢查用。`staff2jianpu.py` 的提示是網頁版、桌面版共用的，桌面版能標掃描的譜，所以「掃描的譜沒辦法」那幾句在 `score_problem_text()` 換掉；`scanned_problem()` 跟網頁版 `scannedProblem()` 一樣比對 `problem_message()` 的字，那邊改了要一起改，不然**靜默**不會建議改用掃描的方式 |
 | `index.html`、`worker.js` | 網頁版。`worker.js` 在背景用 Pyodide 跑 `staff2jianpu.py`，對照圖第一次勾選時才下載。`index.html` 選檔時先看檔案開頭是不是 PDF（跟 `open_pdf()` 的訊息要一起改），也負責把原檔送去存檔服務 |
 | `solfege-chart.png` | 升降記號對照圖 |
 | `share-link.js` | 右上角「複製連結」按鈕，獨立檔案，可以搬到別的專案（見下方） |
@@ -322,6 +328,7 @@ python tests/compare.py --values _test/測試-感謝譜.pdf _test/標準結果/�
 
 - 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
+- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到。打包後的程式要推標籤讓 GitHub 打包，自己電腦沒有打包的環境
 - 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版）、1.28.0、2.2（桌面版）。
@@ -343,4 +350,4 @@ python tests/compare.py --values _test/測試-感謝譜.pdf _test/標準結果/�
 
 讀寫 PDF 用的 PyMuPDF 是 AGPL 授權：用它做的程式公開發佈（網頁版、exe）時，程式原始碼也要公開。這個 repo 設成公開就符合。
 
-`scan2jianpu.py` 用的 Audiveris 也是 AGPL。現在是在自己電腦上另外安裝、用命令列呼叫，沒有一起發佈；之後如果架伺服器讓網頁版呼叫它，AGPL 要求的是「改過的程式」要公開原始碼；照原樣用通常不用另外做什麼，真的要架時再確認一次。
+`scan2jianpu.py` 用的 Audiveris 也是 AGPL。桌面版 v1.2 起把它原封不動一起打包發佈，附上授權全文和原始碼位置（`build.yml` 自動放：Windows 在 `_internal\Audiveris\LICENSE.txt`、`ABOUT.txt`，Mac 在 `.app` 的 `Contents/Resources/Audiveris-LICENSE.txt`、`Audiveris-ABOUT.txt`），Releases 的說明也寫了原始碼連結。沒改它的程式，讓拿到程式的人找得到同一版的原始碼就符合。🚨 如果改了 Audiveris 的程式再打包，改過的原始碼也要公開。之後如果架伺服器讓網頁版呼叫它，照原樣用通常不用另外做什麼，真的要架時再確認一次。

@@ -1,5 +1,6 @@
 # 打包桌面版：推上 v 開頭的標籤（例如 v1.0）就自動打包，放到 GitHub 的 Releases。
 # 也可以在 GitHub 網頁的 Actions →「打包桌面版」→ Run workflow 手動執行（結果在該次執行的 Artifacts）。
+# v1.2 起一起包進讀掃描譜用的 Audiveris（AGPL，沒有修改），桌面版自己就能標掃描的譜，不用等排程。
 name: 打包桌面版
 
 on:
@@ -12,6 +13,8 @@ permissions:
 
 env:
   PYTHONUTF8: "1"  # GitHub 的 Windows 主機預設編碼不支援中文，印中文會失敗
+  AUDIVERIS_VERSION: "5.11.0"  # 換版本前先在自己電腦用 scan2jianpu.py 試過；app_gui.py 找的位置不用改
+  AUDIVERIS_URL: https://github.com/Audiveris/audiveris/releases/download
 
 jobs:
   build:
@@ -35,22 +38,85 @@ jobs:
       - name: 安裝套件
         run: pip install -r requirements.txt pyinstaller==6.22.3
 
+      # Audiveris 的授權（AGPL）要附在程式裡；原始碼沒改，附上 Audiveris 官方原始碼的位置
+      - name: 準備 Audiveris 的授權說明
+        shell: bash
+        run: |
+          mkdir -p audiveris-legal
+          curl -fsSL -o audiveris-legal/LICENSE.txt "https://raw.githubusercontent.com/Audiveris/audiveris/$AUDIVERIS_VERSION/LICENSE"
+          printf '%s\n' \
+            "Audiveris $AUDIVERIS_VERSION (GNU AGPL-3.0, see LICENSE.txt)" \
+            "Unmodified binary from https://github.com/Audiveris/audiveris/releases/tag/$AUDIVERIS_VERSION" \
+            "Source code: https://github.com/Audiveris/audiveris/tree/$AUDIVERIS_VERSION" \
+            "五線譜加簡譜用它辨識掃描或拍照的譜（沒有修改）。" > audiveris-legal/ABOUT.txt
+
+      - name: 下載 Audiveris（Windows）
+        if: runner.os == 'Windows'
+        run: |
+          Invoke-WebRequest "$env:AUDIVERIS_URL/$env:AUDIVERIS_VERSION/Audiveris-$env:AUDIVERIS_VERSION-windowsConsole-x86_64.msi" -OutFile audiveris.msi
+          # /a 只解開檔案、不安裝；Audiveris.exe 是主控台版，桌面版用不開視窗的方式呼叫
+          $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$PWD\audiveris.msi`" /qn TARGETDIR=`"$PWD\audiveris-msi`""
+          if ($p.ExitCode -ne 0) { throw "msiexec 結束碼 $($p.ExitCode)" }
+          if (-not (Test-Path "audiveris-msi/Audiveris/Audiveris.exe")) { Get-ChildItem -Recurse -Depth 2 audiveris-msi; throw "找不到 Audiveris.exe" }
+
+      - name: 下載 Audiveris（Mac）
+        if: runner.os == 'macOS'
+        run: |
+          curl -fsSL -o audiveris.dmg "$AUDIVERIS_URL/$AUDIVERIS_VERSION/Audiveris-$AUDIVERIS_VERSION-macosx-arm64.dmg"
+          echo Y | hdiutil attach -nobrowse -noverify -mountpoint /Volumes/audiveris audiveris.dmg > /dev/null
+          ls /Volumes/audiveris
+          app=$(find /Volumes/audiveris -maxdepth 1 -name "*.app" | head -1)
+          cp -R "$app" Audiveris.app
+          hdiutil detach /Volumes/audiveris
+          ls Audiveris.app/Contents/MacOS
+          test -x Audiveris.app/Contents/MacOS/Audiveris
+          codesign -dv Audiveris.app 2>&1 | head -5 || true
+          # 沒有簽章（或簽章不完整）就補上本機簽章：Apple 晶片的程式沒簽章不能執行
+          codesign --verify --deep --strict Audiveris.app || codesign --force --deep --sign - Audiveris.app
+
+      # 改成 onedir（一個資料夾）：Audiveris 有 160 MB，onefile 每次開程式都要整包解開，太慢
       - name: 打包（Windows）
         if: runner.os == 'Windows'
         run: |
-          pyinstaller --noconfirm --onefile --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png;." app_gui.py
-          Compress-Archive -Path "dist/五線譜加簡譜.exe" -DestinationPath "jianpu-Windows.zip"
+          pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png;." app_gui.py
+          Copy-Item -Recurse "audiveris-msi/Audiveris" "dist/五線譜加簡譜/_internal/Audiveris"
+          Copy-Item "audiveris-legal/*" "dist/五線譜加簡譜/_internal/Audiveris/"
+          Compress-Archive -Path "dist/五線譜加簡譜" -DestinationPath "jianpu-Windows.zip"
 
+      # Audiveris.app 放在 Contents/Helpers（Apple 放附屬程式的位置），放好再整個重新簽章
       - name: 打包（Mac）
         if: runner.os == 'macOS'
         run: |
           pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png:." app_gui.py
-          ditto -c -k --keepParent "dist/五線譜加簡譜.app" "jianpu-Mac.zip"
+          app="dist/五線譜加簡譜.app"
+          mkdir -p "$app/Contents/Helpers"
+          cp -R Audiveris.app "$app/Contents/Helpers/Audiveris.app"
+          cp audiveris-legal/LICENSE.txt "$app/Contents/Resources/Audiveris-LICENSE.txt"
+          cp audiveris-legal/ABOUT.txt "$app/Contents/Resources/Audiveris-ABOUT.txt"
+          codesign --force --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          ditto -c -k --keepParent "$app" "jianpu-Mac.zip"
 
       # 對照圖的圖檔要一起包進去（app_gui.py 的 chart_file() 從這裡找），漏了視窗會說找不到
       - name: 確認對照圖有包進去
         shell: bash
         run: grep -rqa "solfege-chart.png" build/
+
+      # 打包好的程式自己檢查：對照圖、Audiveris 找不找得到、能不能執行（app_gui.py 的 self_check()）
+      - name: 檢查打包好的程式（Windows）
+        if: runner.os == 'Windows'
+        run: |
+          $p = Start-Process "dist/五線譜加簡譜/五線譜加簡譜.exe" -ArgumentList "--check", "`"$PWD\check.txt`"" -Wait -PassThru
+          Get-Content -Encoding utf8 check.txt
+          if ($p.ExitCode -ne 0) { throw "檢查沒通過（結束碼 $($p.ExitCode)）" }
+
+      - name: 檢查打包好的程式（Mac）
+        if: runner.os == 'macOS'
+        run: |
+          status=0
+          "dist/五線譜加簡譜.app/Contents/MacOS/五線譜加簡譜" --check "$PWD/check.txt" || status=$?
+          cat check.txt
+          exit $status
 
       - name: 自我檢查（標一份測試譜）
         shell: bash
@@ -69,7 +135,9 @@ jobs:
         with:
           files: jianpu-${{ matrix.label }}.zip
           body: |
-            Windows 電腦：下載 jianpu-Windows.zip，解壓縮後點兩下「五線譜加簡譜.exe」
+            Windows 電腦：下載 jianpu-Windows.zip，按右鍵選「全部解壓縮」，打開解開的「五線譜加簡譜」資料夾，點兩下「五線譜加簡譜.exe」
             Mac（Apple 晶片，M1 以後）：下載 jianpu-Mac.zip，解壓縮後點兩下「五線譜加簡譜」
+            這一版起也能標掃描或拍照的譜（試用），在自己電腦上辨識，不用等。所以檔案比較大（約 170 MB）。
             不想安裝的話，直接用網頁版：https://jianpu.liming-tjc.org/
             第一次開被系統擋住的處理方法，請看說明：https://github.com/TJC-KM/staff2jianpu#readme
+            讀掃描譜用的是 Audiveris ${{ env.AUDIVERIS_VERSION }}（GNU AGPL-3.0，沒有修改），原始碼：https://github.com/Audiveris/audiveris/tree/${{ env.AUDIVERIS_VERSION }}

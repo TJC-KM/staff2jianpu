@@ -63,10 +63,23 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           Invoke-WebRequest "$env:AUDIVERIS_URL/$env:AUDIVERIS_VERSION/Audiveris-$env:AUDIVERIS_VERSION-windowsConsole-x86_64.msi" -OutFile audiveris.msi
-          # /a 只解開檔案、不安裝；Audiveris.exe 是主控台版，桌面版用不開視窗的方式呼叫
+          # Audiveris.exe 是主控台版，桌面版用不開視窗的方式呼叫。
+          # 先用 /a 只解開檔案、不安裝；裡面要有 Java（runtime\bin\java.dll），沒有的話改成真的安裝到一個資料夾
           $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/a `"$PWD\audiveris.msi`" /qn TARGETDIR=`"$PWD\audiveris-msi`""
-          if ($p.ExitCode -ne 0) { throw "msiexec 結束碼 $($p.ExitCode)" }
-          if (-not (Test-Path "audiveris-msi/Audiveris/Audiveris.exe")) { Get-ChildItem -Recurse -Depth 2 audiveris-msi; throw "找不到 Audiveris.exe" }
+          $n = (Get-ChildItem -Recurse -File audiveris-msi -ErrorAction SilentlyContinue).Count
+          $java = (Get-ChildItem -Recurse -File -Filter java.dll audiveris-msi -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) -join " ; "
+          Write-Output "::notice title=Audiveris 解開（/a）::結束碼 $($p.ExitCode)，檔案 $n 個，java.dll：$java"
+          $dir = "$PWD\audiveris-msi\Audiveris"
+          if (-not (Test-Path "$dir\runtime\bin\java.dll")) {
+            $p = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$PWD\audiveris.msi`" /qn INSTALLDIR=`"$PWD\audiveris-inst`""
+            $dir = ""
+            foreach ($c in @("$PWD\audiveris-inst", "$env:ProgramFiles\Audiveris")) {
+              if (($dir -eq "") -and (Test-Path "$c\runtime\bin\java.dll")) { $dir = $c }
+            }
+            Write-Output "::notice title=Audiveris 安裝（/i）::結束碼 $($p.ExitCode)，用的位置：$dir"
+          }
+          if (($dir -eq "") -or -not (Test-Path "$dir\Audiveris.exe")) { throw "找不到完整的 Audiveris（要有 Audiveris.exe 和 runtime\bin\java.dll）" }
+          "AUDIVERIS_DIR=$dir" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - name: 下載 Audiveris（Mac）
         if: runner.os == 'macOS'
@@ -88,8 +101,12 @@ jobs:
         if: runner.os == 'Windows'
         run: |
           pyinstaller --noconfirm --onedir --windowed --name "五線譜加簡譜" --add-data "solfege-chart.png;." app_gui.py
-          Copy-Item -Recurse "audiveris-msi/Audiveris" "dist/五線譜加簡譜/_internal/Audiveris"
+          Copy-Item -Recurse "$env:AUDIVERIS_DIR" "dist/五線譜加簡譜/_internal/Audiveris"
           Copy-Item "audiveris-legal/*" "dist/五線譜加簡譜/_internal/Audiveris/"
+          $n = (Get-ChildItem -Recurse -File "dist/五線譜加簡譜/_internal/Audiveris").Count
+          $java = Test-Path "dist/五線譜加簡譜/_internal/Audiveris/runtime/bin/java.dll"
+          Write-Output "::notice title=Audiveris 複製進程式資料夾::檔案 $n 個，有 java.dll：$java"
+          if (-not $java) { throw "複製後少了 Java（runtime/bin/java.dll）" }
           Compress-Archive -Path "dist/五線譜加簡譜" -DestinationPath "jianpu-Windows.zip"
 
       # Audiveris.app 放在 Contents/Helpers（Apple 放附屬程式的位置），放好再整個重新簽章

@@ -21,7 +21,8 @@ import scan2jianpu
 import staff2jianpu
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.2"  # 發新版時跟標籤（git tag）一起改
+VERSION = "v1.3"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION_DATE = "2026 年 12 月 3 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 DEFAULT_SIZE = 8.0
 WEB = "jianpu.liming-tjc.org"
@@ -338,6 +339,10 @@ class App:
         frame.pack(fill="both", expand=True)
         tk.Label(frame, text=APP_TITLE, font=f["title"], bg=BG, fg=TEXT).pack(anchor="w")
         tk.Label(frame, text="在人聲五線譜的上下方標出彩色簡譜數字。", font=f["body"], bg=BG, fg=MUTED).pack(anchor="w")
+        # 電腦版不會自動更新：寫出版本和日期，讓使用者跟網頁上的「最新版」比
+        tk.Label(frame, text=f"這是 {VERSION_DATE}的版本（{VERSION}），不會自動更新。\n"
+                             f"標得不對時，先到 {WEB} 看有沒有新版。",
+                 font=f["small"], bg=BG, fg=MUTED, justify="left").pack(side="bottom", anchor="w", pady=(8, 0))
 
         # 第一頁選設定、選譜的種類；第二頁顯示處理中、結果（一個畫面只做一件事）
         self.page_choose = tk.Frame(frame, bg=BG)

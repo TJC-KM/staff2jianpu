@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.2，裡面一起包了讀掃描譜用的 Audiveris） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.3，裡面一起包了讀掃描譜用的 Audiveris） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -21,11 +21,12 @@
 | 網址 jianpu.liming-tjc.org 🔧 | Cloudflare 的 liming-tjc.org →「DNS」：CNAME 記錄，名稱 `jianpu`、目標 `tjc-km.github.io`、Proxy 狀態「僅限 DNS」（灰色雲）。GitHub 那邊是「Settings → Pages → Custom domain」，設定後會自動在 repo 產生 `CNAME` 檔 | DNS 記錄被刪 → 網址打不開。改成橘色雲（Proxy）→ GitHub 發不出 HTTPS 憑證，過期後網址會有安全警告。🚨 刪掉 `CNAME` 檔 → 網址失效，退回 tjc-km.github.io/staff2jianpu |
 | 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好推上 `main` 就生效（約 1 分鐘；瀏覽器可能快取 10 分鐘，重新整理就好） | — |
-| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.2` → `git push origin v1.2`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。圖檔、Audiveris 沒包進去或跑不起來 → 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
+| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本）、`VERSION_DATE`（視窗最下面寫「這是某年某月某日的版本」）和 `index.html` 的 `#dl-version`（網頁下載區寫的最新版日期），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.3` → `git push origin v1.3`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。`VERSION_DATE`、`#dl-version` 沒改 → **靜默**：使用者比日期以為自己是最新版（或一直以為要重新下載）。圖檔、Audiveris 沒包進去或跑不起來 → 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
 | 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天）。main 上改到 `app_gui.py`、`staff2jianpu.py`、`scan2jianpu.py`、`requirements.txt`、對照圖、`build.yml` 也會自動打包檢查一次（不發 Release），推標籤前先看這次有沒有成功。檢查結果寫成執行頁面上的註記（notice），沒有管理權限也看得到 | — |
 
 - 2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖）
 - **桌面版加讀掃描譜**（2026-12-03 發 v1.2）：負責人「桌面版的好處是可以不用等冠勉，處裡完就好了 所以要加掃描功能。 最終讓user可以從網頁版下載。」Audiveris 原封不動包進桌面版，在使用者的電腦上辨識，不經過收件服務、派工記錄，也不存到雲端。打譜軟體那條路的修正還是先上網頁版（推上 GitHub 就更新），桌面版要發新版才會有
+- **電腦版寫出版本日期**（2026-12-03 v1.3）：負責人「電腦版本用說明文字提醒版本更新或用日期提示」。電腦版不會自動更新，視窗最下面寫「這是 2026 年 12 月 3 日的版本（v1.3），不會自動更新。標得不對時，先到 jianpu.liming-tjc.org 看有沒有新版。」，網頁下載區寫最新版的日期（`#dl-version`），使用者自己比。沒做自動檢查新版（要連網、多一段會出錯的程式）
 - 打包的做法 [程式]：
   - Windows 從 v1.2 起改成 onedir（一個資料夾，exe 旁邊有 `_internal`）：Audiveris 有 160 MB，onefile 每次開程式都要整包解開到暫存資料夾，太慢。Audiveris 用 `msiexec /a` 只解開不安裝，放在 `_internal\Audiveris\`；用的是主控台版（windowsConsole），`run_audiveris()` 用不開視窗的方式呼叫
   - 🚨 Windows 上 Audiveris（Java）的啟動程式讀不了「系統語言編碼」沒有的字：路徑有這種字就說「could not find java.dll」（2026-12-03 GitHub 的英文 Windows 打包檢查時遇到，程式資料夾叫「五線譜加簡譜」；這台中文 Windows 測簡體字的資料夾也一樣）。所以桌面版發現 Audiveris 的路徑用系統語言編碼寫不出來（`ansi_ok()`），第一次讀掃描的譜時把整個 Audiveris 資料夾（約 165 MB）複製到 `C:\ProgramData\Staff2Jianpu\audiveris-…`，之後都從那裡執行，畫面會顯示「第一次讀掃描的譜，準備辨識程式…」；暫存資料夾（在使用者名稱底下）寫不出來時也改用那裡的 `tmp`（`app_gui.py` 的 `runnable_audiveris()`、`ascii_temp()`）。中文 Windows 放在「五線譜加簡譜」資料夾寫得出來，不會複製。資料夾連結（junction）試過沒用：Java 會找回真正的路徑，一樣失敗。使用者電腦上多出這個資料夾是正常的，刪掉下次會再複製；程式搬家或換版本後，原來那份會自動刪掉
@@ -293,6 +294,8 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 ### 踩過的坑
 
 - 兩個聲部同音時 Finale 會在同一位置畫兩次符頭 → 合併
+- iPad 匯出的 PDF（產生者 iOS Quartz，盟約的祝福）每頁有一個透明（透明度 0）的外框，左邊那條線從頁頂到頁底，被當成合唱括弧，整份的鋼琴都算成人聲 → 看不見的圖形一開始就不讀（`invisible()`）
+- 行首調號後面緊接著同一個音高的音（F 大調一開頭就是降 Si、D 大調一開頭就是升 Do），調號離那個音不到 9 點，被當成那個音的臨時記號，這條譜表少了調號、被當成轉調（盟約的祝福空了 6 個小節；祢曾說第 64～77 小節照 G 大調標錯、空了 4 小節）→ 同一行別的人聲譜表在同一個位置有一樣的升降記號時，還給調號（`restore_line_start_keys()`）。只有一條人聲譜表的行沒有別的譜表可以對，還是會錯
 - 數字一個一個各自找位置，結果高高低低很難看 → 改成上面第 9 點的「整段對齊」
 - 找位置時往外找太遠（4 線距），中音、低音的數字會跑到歌詞下面 → 最多 2.5 線距
 - 換行的連結線，被連過去的音不會再寫臨時記號 → 配對時只比音高位置，不比升降
@@ -314,12 +317,12 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 python tests/regress.py
 ```
 
-- 把 `_test/` 裡每一份譜重標一次，跟 `tests/expected.json`（上次認可的結果）比：結果分類（標得出來、掃描的譜…）、數字個數、完成訊息（人聲譜表、轉調、小節號）、每個數字和點的位置（指紋）。16 份約 15 秒
+- 把 `_test/` 裡每一份譜重標一次，跟 `tests/expected.json`（上次認可的結果）比：結果分類（標得出來、掃描的譜…）、數字個數、完成訊息（人聲譜表、轉調、小節號）、每個數字和點的位置（指紋）。17 份約 15 秒
 - 全部「相同」才 commit。有「不同」會列出差在哪；只跑幾份：`python tests/regress.py 感謝 祢曾說`（檔名含這些字的）
 - 刻意修正造成的不同：把譜印出來逐小節核對，確認新結果才是對的，再跑 `python tests/regress.py --update` 存成新標準，`tests/expected.json` 跟程式放同一個 commit。不是這次要改的譜也變了（尤其數字變少），就是改壞了，先修程式
 - 新增測試譜：放進 `_test/`，跑 `python tests/regress.py --update 新譜的檔名`，只會把那一份加進標準
 - `--update` 也會把標好的譜存到 `_test/標準結果/`（不進版控），之後指紋不同時會列出是哪一頁、哪個位置的數字不一樣。換一台電腦沒有這個資料夾：程式還沒改之前先跑一次，全部相同再跑 `--update` 就有了
-- 測試用的譜：從雲端「02.詩譜」拿（網頁版存的，標得出來、標不出來的都有），放在 repo 裡的 `_test/`（有著作權，不進版控），檔名不要改。2026-12-03 有 16 份：標得出來 7 份、掃描的譜 8 份、讀不到音符 1 份（曠野裏，用列印存的 PDF）
+- 測試用的譜：從雲端「02.詩譜」拿（網頁版存的，標得出來、標不出來的都有），放在 repo 裡的 `_test/`（有著作權，不進版控），檔名不要改。2026-12-03 有 17 份：標得出來 8 份、掃描的譜 8 份、讀不到音符 1 份（曠野裏，用列印存的 PDF）
 - 想看走了哪條路：`python staff2jianpu.py 譜.pdf --debug` 會多印一行「讀法」，看有沒有走到退路
 
 **只改了擺放位置**（例如 `GAP`、對齊方式）時，指紋一定會不同，改用 `tests/compare.py --values` 跟標準結果比：只比每個數字、升降記號、點標的內容，位置在同一個音附近就算對到。確認音高沒變再 `--update`。

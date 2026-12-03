@@ -284,6 +284,14 @@ def find_staves(drawings):
     return sorted(staves, key=lambda s: s.top)
 
 
+def invisible(d):
+    """看不見的圖形（填色、框線的透明度都是 0），例如 iPad 匯出的 PDF 每頁有一個透明的外框，左邊會被當成括弧。"""
+    t = d.get("type") or ""
+    fill_off = "f" not in t or d.get("fill_opacity") == 0
+    stroke_off = "s" not in t or d.get("stroke_opacity") == 0
+    return fill_off and stroke_off
+
+
 def vertical_lines(drawings):
     out = []
     for d in drawings:
@@ -492,6 +500,7 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozen
                     elif c in gs.accidentals and full:
                         st.accs.append((x0, x1, oy, gs.accidentals[c]))
 
+    key_accs_of, taken_of = {}, {}  # 每個譜表：當調號的升降記號、算給音符的臨時記號
     for st in vocal:
         # 兩個聲部同音時 Finale 會在同一位置畫兩次符頭（各圖層一次），合併成一個
         uniq = {}
@@ -519,14 +528,22 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozen
         st.barlines = sorted(set(round(x, 1) for x in barlines))
         # 臨時記號 vs 調號
         key_accs = []
+        taken = []
         for ax0, ax1, ay, alt in st.accs:
             target = [n for n in st.notes if abs(n.y - ay) < 0.5 and ax0 + 1 < n.x0 <= ax1 + 9]
             if target:
                 n = min(target, key=lambda n: n.x0)
                 n.alter_shown = alt
+                taken.append((ax0, alt, n))
             else:
                 key_accs.append((ax0, alt))
-        key_accs.sort()
+        key_accs_of[id(st)] = key_accs
+        taken_of[id(st)] = taken
+        st.clefs.sort()
+        mark_ties(st, curve_list)
+    restore_line_start_keys(vocal, key_accs_of, taken_of)
+    for st in vocal:
+        key_accs = sorted(key_accs_of[id(st)])
         clusters = []
         for x, alt in key_accs:
             if clusters and x - clusters[-1][-1][0] < 1.8 * st.sp:
@@ -536,8 +553,22 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozen
         for c in clusters:
             key, tonic = key_from_cluster([a for _, a in c])
             st.keys.append((c[0][0], key, tonic))
-        st.clefs.sort()
-        mark_ties(st, curve_list)
+
+
+def restore_line_start_keys(vocal, key_accs_of, taken_of):
+    """行首的調號後面緊接著同一個音高的音（例如 F 大調一開頭就是降 B），調號會被當成那個音的臨時記號，
+    這個譜表就少了調號。同一行別的人聲譜表在同一個位置有一樣的升降記號時，把它還給調號。"""
+    for st in vocal:
+        if not st.notes:
+            continue
+        first_x = min(n.x0 for n in st.notes)
+        for ax0, alt, n in taken_of[id(st)]:
+            if n.x0 - first_x > 0.5:
+                continue  # 不是這一行的第一個音
+            others = [o for o in vocal if o is not st and o.sys == st.sys]
+            if any(abs(x - ax0) < 0.5 and a == alt for o in others for x, a in key_accs_of[id(o)]):
+                n.alter_shown = None
+                key_accs_of[id(st)].append((ax0, alt))
 
 
 def ends_at(r, n, gap):
@@ -1241,7 +1272,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     for i, page in enumerate(doc):
         prog(0.5 * i / len(doc), f"讀譜：第 {i + 1}／{len(doc)} 頁")
         image_pages += bool(page.get_images())
-        drawings = page.get_drawings()
+        drawings = [d for d in page.get_drawings() if not invisible(d)]
         raw = page.get_text("rawdict")
         staves = find_staves(drawings)
         vlines = vertical_lines(drawings)

@@ -524,13 +524,13 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozen
         by_x = sorted(st.notes, key=lambda n: n.x0)
         xs = [n.x0 for n in by_x]
         lo_y, hi_y = st.top - 6 * st.sp - 2, st.bottom + 6 * st.sp + 2
-        for x, y1, y2, w in vlines:
+        for x, y1, y2, _ in vlines:
             if y2 < lo_y or y1 > hi_y:
                 continue  # 別的譜表的線
             # 只看符頭左緣在 x 附近（符桿在符頭左右兩側，符頭寬不超過 12）的音
             near = by_x[bisect_left(xs, x - 12):bisect_right(xs, x + tol)]
             touching = [n for n in near if attached(x, y1, y2, n, tol)]
-            if touching and w < 1.5:
+            if touching:
                 s = Stem(x, y1, y2, touching)
                 for n in touching:
                     n.stems.append(s)

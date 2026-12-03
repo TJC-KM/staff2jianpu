@@ -41,6 +41,7 @@ SITE = "https://jianpu.liming-tjc.org/"
 MAX_TRIES = 2  # 同一份領了這麼多次都沒做完（處理到一半電腦當掉、關機），就當失敗
 MAX_ATTACH = 18 * 1024 * 1024  # Gmail 附件上限 25 MB，編碼後會大三分之一；超過只給連結
 NOTICE = "這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
+NOTICE_CLEAN = "這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。"
 FOOTER = f"——\n這封信是「五線譜加簡譜」自動寄出的：{SITE}"
 
 log = logging.getLogger("scan_queue")
@@ -163,19 +164,37 @@ def result_base(name):
     return re.sub(r"\.pdf$", "", name, flags=re.I)
 
 
-def report_mail(job, subject, body, attach=None, attach_name=None):
-    """寄 Email，寄出或失敗都記到派工記錄的「Email 回覆」"""
+def try_mail(job, subject, body, attach=None, attach_name=None):
+    """寄一封 Email，回傳要記在派工記錄「Email 回覆」的文字（寄出時間或失敗原因）"""
     try:
         send_mail(job["email"], subject, body, attach, attach_name)
         text = "已寄出 " + time.strftime("%m/%d %H:%M")
-        log.info(f"#{job['no']} Email {text}")
+        log.info(f"#{job['no']} Email {text}（{subject}）")
     except Exception as e:
         text = f"寄信失敗：{e}"
         log.error(f"#{job['no']} {text}")
+    return text
+
+
+def record_mail(job, texts):
+    """把寄信結果記到派工記錄；兩封都在同一分鐘寄出就寫一次加「（2 封）」"""
+    if len(texts) > 1 and len(set(texts)) == 1:
+        text = texts[0] + f"（{len(texts)} 封）"
+    else:
+        text = "；".join(texts)
     try:
         call("mailed", no=job["no"], text=text)
     except ServiceError as e:
         log.error(f"#{job['no']} 回報寄信結果失敗：{e}")
+
+
+def attach_or_link(pdf, url):
+    """夠小就附在信裡，太大只給連結；回傳 (附件, 信裡說明檔案在哪的那句話)"""
+    if len(pdf) <= MAX_ATTACH:
+        if url:
+            return pdf, f"譜附在這封信裡（也可以從這裡下載：{url} ）。"
+        return pdf, "譜附在這封信裡。"
+    return None, f"檔案太大沒辦法附在信裡，請從這裡下載：\n{url}"
 
 
 def give_up(job, reason):
@@ -188,7 +207,7 @@ def give_up(job, reason):
     if job["email"]:
         body = (f"平安！\n\n很抱歉，您在「五線譜加簡譜」網頁傳的〈{job['name']}〉沒辦法自動標簡譜：{reason}。\n"
                 f"原檔已經留給維護的同工看看。\n\n{FOOTER}\n")
-        report_mail(job, f"五線譜加簡譜：〈{job['name']}〉沒辦法標簡譜", body)
+        record_mail(job, [try_mail(job, f"五線譜加簡譜：〈{job['name']}〉沒辦法標簡譜", body)])
 
 
 def handle(job, exe):
@@ -206,6 +225,7 @@ def handle(job, exe):
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "score.pdf")
         out = os.path.join(tmp, "out.pdf")
+        clean_out = os.path.join(tmp, "clean.pdf")
         with open(src, "wb") as f:
             f.write(base64.b64decode(job["data"]))
         try:
@@ -215,7 +235,8 @@ def handle(job, exe):
             if omr is None:
                 give_up(job, "電腦認不出這份譜（可能不是五線譜，或掃描得太模糊、太斜）")
                 return
-            r = annotate_scan(src, out, omr, size=job["size"], blank_key_change=job["blank"], log=note)
+            r = annotate_scan(src, out, omr, size=job["size"], blank_key_change=job["blank"], log=note,
+                              pdf_clean=clean_out)
         except subprocess.TimeoutExpired:
             give_up(job, "電腦辨識太久，沒有完成")
             return
@@ -228,14 +249,18 @@ def handle(job, exe):
             return
         with open(out, "rb") as f:
             pdf = f.read()
+        with open(clean_out, "rb") as f:
+            clean = f.read()
 
     notes = user_notes(lines)
     summary = (f"{r['numbers']} 個數字，人聲譜表 {r['vocal']} 條；沒把握 {r['low']}、和弦少音 {r['chord']}、"
                f"分不出聲部 {r['voice']}、空小節 {r['empty']}")
     if notes:
         summary += "\n" + "\n".join(notes)
+    marks = r["low"] + r["chord"] + r["voice"] + r["empty"]
     try:
-        url = call("done", timeout=600, no=no, data=base64.b64encode(pdf).decode("ascii"), summary=summary)["url"]
+        reply = call("done", timeout=600, no=no, data=base64.b64encode(pdf).decode("ascii"),
+                     clean=base64.b64encode(clean).decode("ascii"), marks=marks, summary=summary)
     except ServiceError as e:
         log.error(f"#{no} 傳回標好的譜失敗：{e}（之後會再領到這份重做）")
         return
@@ -243,18 +268,29 @@ def handle(job, exe):
     if not job["email"]:
         return
 
-    name = result_base(job["name"]) + "-簡譜.pdf"
-    attach = pdf
-    if len(pdf) <= MAX_ATTACH:
-        where = f"已經標好簡譜，附在這封信裡（也可以從這裡下載：{url} ）。"
+    base = result_base(job["name"])
+    texts = []
+    attach, where = attach_or_link(pdf, reply["url"])
+    if marks:
+        what = "這封是有橘色記號的一份：橘色圈、橘色框起來的地方電腦最沒把握，請對照五線譜確認。"
     else:
-        attach = None
-        where = f"已經標好簡譜。檔案太大沒辦法附在信裡，請從這裡下載：\n{url}"
-    body = f"平安！\n\n您在「五線譜加簡譜」網頁傳的〈{job['name']}〉{where}\n\n共標了 {r['numbers']} 個數字。\n"
+        what = "這封是核對用的一份。這次電腦沒有特別沒把握的地方，所以沒有橘色記號。"
+    body = (f"平安！\n\n您在「五線譜加簡譜」網頁傳的〈{job['name']}〉已經標好簡譜了，分兩封信寄給您。\n\n"
+            f"{what}{where}\n\n共標了 {r['numbers']} 個數字。\n")
     if notes:
         body += "\n要請您核對、或自己手寫的地方：\n" + "\n".join("・" + t for t in notes) + "\n"
     body += f"\n{NOTICE}\n\n{FOOTER}\n"
-    report_mail(job, f"五線譜加簡譜：〈{job['name']}〉標好了", body, attach, name)
+    texts.append(try_mail(job, f"五線譜加簡譜：〈{job['name']}〉標好了（1/2 橘框標記）", body,
+                          attach, base + "-簡譜-橘框標記.pdf"))
+
+    attach, where = attach_or_link(clean, reply.get("cleanUrl", ""))
+    body = f"平安！\n\n這封是〈{job['name']}〉沒有橘色記號的一份，方便印出來，自己手寫補上、改正。{where}\n\n"
+    if marks:
+        body += "要核對的地方寫在另一封信裡（有橘色記號的那份）。\n\n"
+    body += f"{NOTICE_CLEAN}\n\n{FOOTER}\n"
+    texts.append(try_mail(job, f"五線譜加簡譜：〈{job['name']}〉標好了（2/2 列印用）", body,
+                          attach, base + "-簡譜-列印用.pdf"))
+    record_mail(job, texts)
 
 
 def cmd_run(args):

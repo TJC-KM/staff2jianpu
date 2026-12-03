@@ -3,7 +3,7 @@
  *
  * 網頁（index.html「掃描的譜」）把 PDF 送進來排隊，記在派工記錄試算表；
  * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜再傳回來。
- * 標好的譜存到「02.詩譜/加工回覆區」；要用 LINE 回覆的，寫一列到小幫手的發送排程（Schedule），由小幫手發出。
+ * 標好的譜（橘框標記、列印用兩份）存到「02.詩譜/加工回覆區」；要用 LINE 回覆的，寫到小幫手的發送排程（Schedule），由小幫手發出。
  *
  * 試算表、資料夾 ID 和鑰匙放在指令碼屬性，不寫在程式裡（這個 repo 是公開的）：
  *   KEY               電腦領工作用的鑰匙（scan_queue.py setup-service 產生，第一次設定時寫進來）
@@ -13,7 +13,7 @@
  */
 
 const HEADERS = ['編號', '收件時間', '原檔名', '原檔', '回覆方式', 'Email', 'LINE 姓名', 'LINE 編號', '設定',
-  '狀態', '開始處理', '處理次數', '處理完成時間', '標好的譜', '結果摘要', 'Email 回覆', 'LINE 回覆', '備註'];
+  '狀態', '開始處理', '處理次數', '處理完成時間', '標好的譜', '列印用的譜', '結果摘要', 'Email 回覆', 'LINE 回覆', '備註'];
 const OUT_FOLDER = '加工回覆區';
 const USERS_TAB = 'Users';
 const SCHEDULE_TAB = 'Schedule';
@@ -25,6 +25,7 @@ const TZ = 'Asia/Taipei';
 const TIME_FORMAT = 'yyyy/MM/dd HH:mm';
 const TIME_COLUMNS = ['收件時間', '開始處理', '處理完成時間'];
 const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。';
+const NOTICE_CLEAN = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。';
 
 function doGet() {
   return reply({ ok: true, service: '五線譜加簡譜：掃描的譜收件服務' });
@@ -204,31 +205,28 @@ function jobDone(body) {
     const found = findRow(sheet, col, body.no);
     const r = found.values;
     const oldUrl = String(r[col['標好的譜'] - 1]).trim();
-    if (r[col['狀態'] - 1] === '完成' && oldUrl) return { ok: true, url: oldUrl, again: true };
-
-    const name = String(r[col['原檔名'] - 1]).replace(/\.pdf$/i, '') + '-簡譜.pdf';
-    const file = outFolder().createFile(
-      Utilities.newBlob(Utilities.base64Decode(String(body.data)), 'application/pdf', name));
-    try {
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-    } catch (err) {
-      console.warn('開連結失敗（資料夾本來就是知道連結的人可檢視的話不影響）：' + err.message);
+    if (r[col['狀態'] - 1] === '完成' && oldUrl) {
+      return { ok: true, url: oldUrl, cleanUrl: String(r[col['列印用的譜'] - 1]).trim(), again: true };
     }
-    const url = file.getUrl();
+
+    const title = String(r[col['原檔名'] - 1]);
+    const base = title.replace(/\.pdf$/i, '');
+    const url = saveResult(body.data, base + '-簡譜-橘框標記.pdf');
+    let cleanUrl = '';
+    if (body.clean) cleanUrl = saveResult(body.clean, base + '-簡譜-列印用.pdf');
     const values = {
       '狀態': '完成',
       '處理完成時間': new Date(),
       '標好的譜': url,
+      '列印用的譜': cleanUrl,
       '結果摘要': String(body.summary || '').slice(0, 3000),
     };
     const lineId = String(r[col['LINE 編號'] - 1]).trim();
     if (lineId) {
-      const text = '平安！您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉已經標好簡譜了，請點連結下載：\n' +
-        url + '\n\n' + NOTICE;
-      values['LINE 回覆'] = queueLine(lineId, text);
+      values['LINE 回覆'] = queueDoneLines(lineId, title, url, cleanUrl, Number(body.marks));
     }
     setCells(sheet, found.row, col, values);
-    return { ok: true, url: url };
+    return { ok: true, url: url, cleanUrl: cleanUrl };
   } finally {
     lock.releaseLock();
   }
@@ -324,6 +322,38 @@ function check() {
   if (!book.getSheetByName(USERS_TAB)) throw new Error('小幫手試算表裡找不到 ' + USERS_TAB + ' 分頁');
   if (!book.getSheetByName(SCHEDULE_TAB)) throw new Error('小幫手試算表裡找不到 ' + SCHEDULE_TAB + ' 分頁');
   return { ok: true, jobs: Math.max(sheet.getLastRow() - 1, 0), folder: folder.getName() };
+}
+
+/**
+ * 標好的譜存到「加工回覆區」、開知道連結的人可檢視，回傳連結
+ */
+function saveResult(data, name) {
+  const file = outFolder().createFile(
+    Utilities.newBlob(Utilities.base64Decode(String(data)), 'application/pdf', name));
+  try {
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (err) {
+    console.warn('開連結失敗（資料夾本來就是知道連結的人可檢視的話不影響）：' + err.message);
+  }
+  return file.getUrl();
+}
+
+/**
+ * 標好的通知：有列印用的一份就分兩則（橘框標記、列印用），回傳要記在「LINE 回覆」的文字
+ */
+function queueDoneLines(lineId, title, url, cleanUrl, marks) {
+  const hello = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經標好簡譜了';
+  if (!cleanUrl) return queueLine(lineId, hello + '，請點連結下載：\n' + url + '\n\n' + NOTICE);
+
+  let first = hello + '，分兩則傳給您。\n\n第 1 份有橘色記號：橘色圈、橘色框起來的地方電腦最沒把握，請對照五線譜確認：\n' + url;
+  if (marks === 0) {
+    first = hello + '，分兩則傳給您。\n\n第 1 份是核對用的，這次電腦沒有特別沒把握的地方，所以沒有橘色記號：\n' + url;
+  }
+  const second = '〈' + title + '〉第 2 份沒有橘色記號，方便印出來，自己手寫補上、改正：\n' + cleanUrl + '\n\n' + NOTICE_CLEAN;
+  const a = queueLine(lineId, first);
+  const b = queueLine(lineId, second);
+  if (a === b) return a + '（2 則）';
+  return a + '；' + b;
 }
 
 /**

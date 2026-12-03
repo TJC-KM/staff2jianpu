@@ -18,6 +18,7 @@ scratch = tempfile.mkdtemp(prefix="scan_queue_test_")
 sys.path.insert(0, repo)
 os.environ["LOCALAPPDATA"] = os.path.join(scratch, "appdata")  # 紀錄檔寫到暫存資料夾
 
+import fitz  # noqa: E402
 import keyring  # noqa: E402
 import smtplib  # noqa: E402
 
@@ -166,23 +167,37 @@ try:
         print(f"    #{r['編號']} {r['原檔名']} {r['狀態']} 次數={r['處理次數']} Email回覆={r['Email 回覆']!r} LINE回覆={r['LINE 回覆']!r}")
         print("       摘要：" + str(r["結果摘要"]).replace("\n", " | ")[:200])
     check([r["狀態"] for r in rows] == ["完成", "完成", "失敗", "完成", "失敗", "失敗"], "狀態：完成、完成、失敗、完成、失敗、失敗")
-    check(rows[0]["LINE 回覆"].startswith("已排入小幫手") and rows[0]["Email 回覆"].startswith("已寄出"), "第 1 筆 LINE、Email 都回覆了")
-    check(rows[1]["LINE 回覆"] == "" and rows[1]["Email 回覆"].startswith("已寄出"), "第 2 筆只寄 Email")
+    check(rows[0]["LINE 回覆"].startswith("已排入小幫手") and rows[0]["LINE 回覆"].endswith("（2 則）")
+          and rows[0]["Email 回覆"].startswith("已寄出") and rows[0]["Email 回覆"].endswith("（2 封）"), "第 1 筆 LINE 2 則、Email 2 封")
+    check(rows[1]["LINE 回覆"] == "" and rows[1]["Email 回覆"].endswith("（2 封）"), "第 2 筆只寄 Email（2 封）")
+    check(all(r["列印用的譜"] for r in rows if r["狀態"] == "完成"), "完成的都有列印用的譜")
     check(rows[2]["LINE 回覆"].startswith("已排入") and rows[2]["Email 回覆"] == "", "第 3 筆（失敗）只發 LINE")
     sched = s["schedule"][1:]
-    check(len(sched) == 2 and all(x[1] in ("Uaaa", "Ueee") and x[2] == "text" and x[6] == "pending" and len(x) == 8 for x in sched), "小幫手排程 2 列，格式對")
+    check(len(sched) == 3 and all(x[1] in ("Uaaa", "Ueee") and x[2] == "text" and x[6] == "pending" and len(x) == 8 for x in sched), "小幫手排程 3 列，格式對")
+    check("第 1 份有橘色記號" in sched[0][3] and "第 2 份沒有橘色記號" in sched[1][3] and "沒辦法自動標簡譜" in sched[2][3],
+          "LINE：完成的分兩則（橘框標記、列印用），失敗的一則")
     for x in sched:
         print("    LINE → " + x[1] + "：" + x[3].replace("\n", " | "))
-    outs = [f for f in s["files"].values() if f["name"].endswith("-簡譜.pdf")]
-    check(len(outs) == 3 and all(f["sharing"] == "ANYONE_WITH_LINK/VIEW" and f["folder"] == "加工回覆區" for f in outs), "標好的 3 份存在加工回覆區、開了連結")
-    check(len(sent) == 5, f"寄了 5 封信（實際 {len(sent)}）")
+    for suffix in ("-簡譜-橘框標記.pdf", "-簡譜-列印用.pdf"):
+        outs = [f for f in s["files"].values() if f["name"].endswith(suffix)]
+        check(len(outs) == 3 and all(f["sharing"] == "ANYONE_WITH_LINK/VIEW" and f["folder"] == "加工回覆區" for f in outs),
+              f"{suffix} 3 份存在加工回覆區、開了連結")
+    check(len(sent) == 8, f"寄了 8 封信：完成 3 份各 2 封、失敗 2 封（實際 {len(sent)}）")
     for m in sent:
         atts = [p.get_filename() for p in m.iter_attachments()]
         print(f"    信 → {m['To']}：{m['Subject']}  附件={atts}")
     m = sent[0]
     body = m.get_body(("plain",)).get_content()
     print("    ---- 第 1 封內文 ----\n" + "\n".join("    " + t for t in body.splitlines()))
-    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-簡譜.pdf"], "附件檔名")
+    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-簡譜-橘框標記.pdf"], "第 1 封附件檔名")
+    check([p.get_filename() for p in sent[1].iter_attachments()] == ["傳救恩到遙遠之地-簡譜-列印用.pdf"], "第 2 封附件檔名")
+    print("    ---- 第 2 封內文 ----\n" + "\n".join("    " + t for t in sent[1].get_body(("plain",)).get_content().splitlines()))
+    orange = []
+    for msg in sent[:2]:
+        pdf = fitz.open(stream=next(msg.iter_attachments()).get_content(), filetype="pdf")
+        orange.append(sum(1 for pg in pdf for d in pg.get_drawings() if d.get("color") and
+                          all(abs(a - b) < .01 for a, b in zip(d["color"], (1.0, 0.5, 0.0)))))
+    check(orange[0] > 0 and orange[1] == 0, f"橘框標記那份有橘色記號、列印用那份沒有：{orange}")
     raw = sent[0].as_bytes()
     check(email.message_from_bytes(raw)["From"] is not None, "寄件人有寫")
     with open(os.path.join(dump_dir, "mail1.eml"), "wb") as f:
@@ -190,7 +205,20 @@ try:
 
     print("同一份重複回報完成，不會多存一份")
     r = post({"action": "done", "key": key, "no": 1, "data": "JVBERg==", "summary": "x"})
-    check(r["ok"] and r.get("again"), f"第二次 done 回原本的連結：{r}")
+    check(r["ok"] and r.get("again") and r.get("cleanUrl"), f"第二次 done 回原本的兩個連結：{r}")
+
+    print("電腦都有把握（沒有橘色記號）的譜")
+    calm = os.path.join(T, "一生約定.pdf")
+    omrs[os.path.getsize(calm)] = os.path.join(T, "一生約定-辨識.omr")
+    sent.clear()
+    submit(calm, lineName="王小明", email="e@example.com")
+    scan_queue.cmd_run(A())
+    s = state()
+    last_line = s["schedule"][-2][3]
+    first_mail = sent[0].get_body(("plain",)).get_content()
+    second_mail = sent[1].get_body(("plain",)).get_content()
+    check("第 1 份是核對用的" in last_line and "沒有特別沒把握" in first_mail and "另一封信" not in second_mail,
+          "沒有橘色記號時，LINE 和信都說這次沒有橘色記號")
 
     print("卡在處理中")
     submit(good, email="d@example.com")

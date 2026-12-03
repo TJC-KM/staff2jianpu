@@ -31,6 +31,7 @@ from staff2jianpu import (COLORS, KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, S
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
 RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
 NOTICE = "掃描辨識的簡譜，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
+NOTICE_CLEAN = "掃描辨識的簡譜，可能有錯，請對照五線譜確認。"
 ALTER = {"SHARP": 1, "FLAT": -1, "NATURAL": 0, "DOUBLE_SHARP": 2, "DOUBLE_FLAT": -2}
 AUDIVERIS_PLACES = [r"C:\Program Files\Audiveris\Audiveris.exe",
                     os.path.expanduser(r"~\AppData\Local\Programs\Audiveris\Audiveris.exe"),
@@ -445,8 +446,31 @@ def page_zoom(page):
     return page.rect.width / 595
 
 
+def add_notice(page, text):
+    """第一頁上方的灰色提醒"""
+    zoom = page_zoom(page)
+    page.insert_text((36 * zoom, 22 * zoom), text, fontname="china-t", fontsize=9 * zoom, color=(0.45, 0.45, 0.45))
+
+
+def draw_marks(doc, marks):
+    """要核對的地方畫上橘色圈、橘色框"""
+    shapes = {}
+    for pi, mark, width in marks:
+        if pi not in shapes:
+            shapes[pi] = doc[pi].new_shape()
+        shape = shapes[pi]
+        if mark[0] == "circle":
+            shape.draw_circle(mark[1], mark[2])
+        else:
+            shape.draw_rect(mark[1])
+        shape.finish(color=RING, width=width)
+    for shape in shapes.values():
+        shape.commit()
+
+
 def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, blank_key_change=True,
-                  log=print, debug=False):
+                  log=print, debug=False, pdf_clean=None):
+    """標簡譜存到 pdf_out（要核對的地方有橘色圈、橘色框）；有給 pdf_clean 就另存一份沒有橘色記號的"""
     doc = fitz.open(pdf_in)
     z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
@@ -578,6 +602,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
     # 第二輪：畫上去，要核對的地方用橘色圈、橘色框標出來
     total = 0
     flags = {"low": [], "chord": [], "voice": [], "empty": []}
+    marks = []  # (頁, 圈或框, 線寬)：數字都畫好、存完列印用的那份才畫上去
     for pi, p in enumerate(pages):
         if not p["work"]:
             continue
@@ -615,8 +640,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 else:
                     continue
                 flags[reason].append((pi + 1, bar_number(seq, pi, st.sys, n.x0)))
-                shape.draw_circle((n.cx, n.real_y), st.sp * 0.95)
-                shape.finish(color=RING, width=0.7 * zoom)
+                marks.append((pi, ("circle", (n.cx, n.real_y), st.sp * 0.95), 0.7 * zoom))
 
             # 橘色框：整個小節沒讀到音符也沒讀到休止符，多半是漏認
             for m in seq:
@@ -626,13 +650,20 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 if any(a <= n.x0 < b for n in st.notes) or any(a <= x < b for x, _ in st.rests):
                     continue
                 flags["empty"].append((pi + 1, m[5]))
-                shape.draw_rect(fitz.Rect(a + 0.4 * st.sp, st.top - 0.8 * st.sp, b - 0.4 * st.sp, st.bottom + 0.8 * st.sp))
-                shape.finish(color=RING, width=0.9 * zoom)
+                box = fitz.Rect(a + 0.4 * st.sp, st.top - 0.8 * st.sp, b - 0.4 * st.sp, st.bottom + 0.8 * st.sp)
+                marks.append((pi, ("rect", box), 0.9 * zoom))
         shape.commit()
+
+    # 列印用的一份：只有數字，沒有橘色記號，給人印出來自己手寫補上
+    if pdf_clean:
+        clean = fitz.open("pdf", doc.tobytes())
+        if total:
+            add_notice(clean[0], NOTICE_CLEAN)
+        clean.save(pdf_clean, garbage=3, deflate=True)
+        clean.close()
+    draw_marks(doc, marks)
     if total:
-        zoom = page_zoom(doc[0])
-        doc[0].insert_text((36 * zoom, 22 * zoom), NOTICE, fontname="china-t", fontsize=9 * zoom,
-                           color=(0.45, 0.45, 0.45))
+        add_notice(doc[0], NOTICE)
     doc.save(pdf_out, garbage=3, deflate=True)
     titles = {"low": "沒把握的音（橘色圈）",
               "chord": "和弦可能少讀到一個音（橘色圈）",
@@ -674,8 +705,11 @@ def main():
         with open(base + "-辨識.omr", "wb") as f:
             f.write(omr)
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
+    clean = out.rsplit(".", 1)[0] + "-列印用.pdf"
     r = annotate_scan(args.pdf, out, omr, size=args.size, vocal_override=vocal,
-                      blank_key_change=not args.keep_key_change, debug=args.debug)
+                      blank_key_change=not args.keep_key_change, debug=args.debug, pdf_clean=clean)
+    if r["numbers"]:
+        print(f"列印用（沒有橘色記號）：{clean}")
     return 0 if r["numbers"] else 1
 
 

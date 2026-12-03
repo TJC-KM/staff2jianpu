@@ -74,6 +74,8 @@ function submit(body) {
   if ([7, 8, 9].indexOf(Number(body.size)) >= 0) size = Number(body.size);
   const blank = body.blank !== false;
   const chart = body.chart === true;
+  const letters = body.letters === true; // 寫英文字 d r m（預設寫數字）
+  const color = body.color === true; // 每一部不同顏色（預設黑白）
 
   let lineId = '';
   let note = '';
@@ -134,7 +136,7 @@ function submit(body) {
       'Email': safe(email),
       'LINE 姓名': safe(lineName),
       'LINE 編號': lineId,
-      '設定': settingText(size, blank, chart),
+      '設定': settingText(size, blank, chart, letters, color),
       '狀態': '待處理',
       '備註': note,
     });
@@ -184,6 +186,8 @@ function nextJob() {
           size: setting.size,
           blank: setting.blank,
           chart: setting.chart,
+          letters: setting.letters,
+          color: setting.color,
           email: String(r[col['Email'] - 1]).trim(),
           line: String(r[col['LINE 編號'] - 1]).trim() !== '',
           tries: tries,
@@ -467,9 +471,11 @@ function findRow(sheet, col, no) {
   throw new Error('找不到編號 ' + no);
 }
 
-function settingText(size, blank, chart) {
+function settingText(size, blank, chart, letters, color) {
   let text = '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
   if (chart) text += '、附對照圖';
+  if (letters) text += '、寫英文字';
+  if (color) text += '、彩色';
   return text;
 }
 
@@ -478,7 +484,10 @@ function parseSetting(text) {
   const m = s.match(/數字 (\d+) 點/);
   let size = 8;
   if (m) size = Number(m[1]);
-  return { size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0 };
+  return {
+    size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0,
+    letters: s.indexOf('英文字') >= 0, color: s.indexOf('彩色') >= 0,
+  };
 }
 
 function fileId(url) {

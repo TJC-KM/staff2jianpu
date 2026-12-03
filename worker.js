@@ -39,7 +39,7 @@ async function loadChart() {
 }
 
 self.onmessage = async (e) => {
-  const { bytes, size, blank, chart } = e.data;
+  const { bytes, size, blank, chart, letters, color } = e.data;
   let py;
   try {
     py = await ready;
@@ -62,12 +62,15 @@ self.onmessage = async (e) => {
     py.globals.set("opt_size", Number(size) || 8);
     py.globals.set("opt_blank", !!blank);
     py.globals.set("opt_chart", chartPath);
+    py.globals.set("opt_letters", !!letters);
+    py.globals.set("opt_color", !!color);
     py.globals.set("js_log", (text) => post({ type: "log", text }));
     py.globals.set("js_progress", (frac, text) => post({ type: "progress", frac, text }));
     const json = py.runPython(`
 import json, staff2jianpu
 r = staff2jianpu.annotate("/in.pdf", "/out.pdf", size=opt_size, blank_key_change=opt_blank,
-                          chart=opt_chart, log=js_log, progress=js_progress)
+                          chart=opt_chart, letters=opt_letters, colored=opt_color,
+                          log=js_log, progress=js_progress)
 r["problem"] = staff2jianpu.problem_message(r)
 json.dumps(r, ensure_ascii=False)
 `);

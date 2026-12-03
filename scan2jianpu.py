@@ -26,9 +26,9 @@ import xml.etree.ElementTree as ET
 
 import numpy as np
 
-from staff2jianpu import (COLORS, KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
+from staff2jianpu import (KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
                           at, best_ref_octaves, chart_spot, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
-                          match_line_break_ties, measures, part_of)
+                          mark_text, match_line_break_ties, measures, part_color, part_of)
 
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
 RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
@@ -523,9 +523,10 @@ def draw_marks(doc, marks):
 
 
 def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, blank_key_change=True,
-                  log=print, debug=False, pdf_clean=None, chart=None):
+                  log=print, debug=False, pdf_clean=None, chart=None, letters=False, colored=False):
     """標簡譜存到 pdf_out（要核對的地方有橘色圈、橘色框）；有給 pdf_clean 就另存一份沒有橘色記號的。
-    chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（兩份都放；回傳的 chart 是有沒有放上去）"""
+    chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（兩份都放；回傳的 chart 是有沒有放上去）
+    letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設黑白）"""
     doc = fitz.open(pdf_in)
     z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
@@ -676,7 +677,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 _, deg, rel, step, tl = info[id(n)]
                 part = part_of(st, side)
                 octv = jp_octave(step, tl, refs[part])
-                rows[side].append((n, deg, rel, octv, COLORS[part]))
+                rows[side].append((n, mark_text(deg, letters), rel, octv, part_color(part, colored)))
                 drawn.add(id(n))
             for side, items in rows.items():
                 draw_row(shape, ink, st, side, items, size * zoom)
@@ -743,6 +744,8 @@ def main():
     ap.add_argument("--vocal", help="每一行第幾個譜表是人聲，例如 1,2（自動判斷錯時用）")
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
     ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
+    ap.add_argument("--letters", action="store_true", help="寫英文字 d r m f s l t（預設寫數字）")
+    ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設黑白）")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     base = args.pdf.rsplit(".", 1)[0]
@@ -765,7 +768,8 @@ def main():
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
     clean = out.rsplit(".", 1)[0] + "-列印用.pdf"
     r = annotate_scan(args.pdf, out, omr, size=args.size, vocal_override=vocal,
-                      blank_key_change=not args.keep_key_change, debug=args.debug, pdf_clean=clean, chart=args.chart)
+                      blank_key_change=not args.keep_key_change, debug=args.debug, pdf_clean=clean, chart=args.chart,
+                      letters=args.letters, colored=args.color)
     if r["numbers"]:
         print(f"列印用（沒有橘色記號）：{clean}")
     return 0 if r["numbers"] else 1

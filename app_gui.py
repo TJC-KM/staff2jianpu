@@ -21,9 +21,12 @@ import scan2jianpu
 import staff2jianpu
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.3"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION = "v1.4"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
 VERSION_DATE = "2026 年 12 月 3 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
+# 寫數字或英文字、黑白或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
+WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]
+COLOR_MODES = [("黑白", 0), ("彩色（每一部不同色）", 1)]
 DEFAULT_SIZE = 8.0
 WEB = "jianpu.liming-tjc.org"
 
@@ -315,8 +318,8 @@ class App:
         self.log_shown = False
         self.busy = False
         root.title(f"{APP_TITLE} {VERSION}")
-        root.geometry("660x640")
-        root.minsize(520, 580)
+        root.geometry("660x690")
+        root.minsize(520, 650)
         root.configure(bg=BG)
 
         family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
@@ -338,7 +341,7 @@ class App:
         frame = tk.Frame(root, bg=BG, padx=24, pady=16)
         frame.pack(fill="both", expand=True)
         tk.Label(frame, text=APP_TITLE, font=f["title"], bg=BG, fg=TEXT).pack(anchor="w")
-        tk.Label(frame, text="在人聲五線譜的上下方標出彩色簡譜數字。", font=f["body"], bg=BG, fg=MUTED).pack(anchor="w")
+        tk.Label(frame, text="在人聲五線譜的上下方標出簡譜數字。", font=f["body"], bg=BG, fg=MUTED).pack(anchor="w")
         # 電腦版不會自動更新：寫出版本和日期，讓使用者跟網頁上的「最新版」比
         tk.Label(frame, text=f"這是 {VERSION_DATE}的版本（{VERSION}），不會自動更新。\n"
                              f"標得不對時，先到 {WEB} 看有沒有新版。",
@@ -369,6 +372,10 @@ class App:
         for label, value in SIZES:
             tk.Radiobutton(row_size, text=label, value=value, variable=self.size, font=f["body"],
                            bg=CARD, activebackground=CARD, highlightthickness=0).pack(side="left", padx=(0, 8))
+        self.letters = tk.IntVar(value=0)
+        self.small_choice(box, "寫成：", WRITE_AS, self.letters)
+        self.colored = tk.IntVar(value=0)
+        self.small_choice(box, "顏色：", COLOR_MODES, self.colored)
         self.blank = tk.BooleanVar(value=True)
         tk.Checkbutton(box, text="轉調的小節和前一小節留白（自己手寫）", variable=self.blank, font=f["body"],
                        bg=CARD, activebackground=CARD, highlightthickness=0).pack(anchor="w")
@@ -384,6 +391,16 @@ class App:
                  self.choose_scan, f, badge="試用").pack(fill="x", pady=(8, 0))
         tk.Label(page, text="不確定是哪一種？先選第一個試試，是掃描的譜會提醒您。", font=f["small"],
                  bg=BG, fg=MUTED).pack(anchor="w", pady=(6, 0))
+
+    def small_choice(self, box, title, choices, variable):
+        """一排小字的單選（寫數字或英文字、黑白或彩色）"""
+        f = self.fonts
+        row = tk.Frame(box, bg=CARD)
+        row.pack(anchor="w")
+        tk.Label(row, text=title, font=f["small"], bg=CARD, fg=TEXT).pack(side="left")
+        for label, value in choices:
+            tk.Radiobutton(row, text=label, value=value, variable=variable, font=f["small"],
+                           bg=CARD, activebackground=CARD, highlightthickness=0).pack(side="left", padx=(0, 6))
 
     def build_result(self, page):
         f = self.fonts
@@ -483,7 +500,8 @@ class App:
 
     def read_options(self):
         """視窗上的設定在這裡讀好再交給背景執行緒：背景執行緒不碰 tkinter"""
-        return {"size": self.size.get(), "blank": self.blank.get(), "chart": self.chart.get()}
+        return {"size": self.size.get(), "blank": self.blank.get(), "chart": self.chart.get(),
+                "letters": self.letters.get() == 1, "colored": self.colored.get() == 1}
 
     # 打譜軟體匯出的 PDF
 
@@ -510,6 +528,7 @@ class App:
         try:
             result = staff2jianpu.annotate(
                 path, out, size=options["size"], blank_key_change=options["blank"], chart=chart,
+                letters=options["letters"], colored=options["colored"],
                 log=lambda t: self.q.put(("log", t)),
                 progress=lambda f, t: self.q.put(("progress", (f, t))))
             result["chart_missing"] = chart_missing
@@ -646,7 +665,8 @@ class App:
             clean = output_path(path, "-簡譜-列印用")
             r = scan2jianpu.annotate_scan(path, marked, omr, size=options["size"],
                                           blank_key_change=options["blank"], log=self.scan_log,
-                                          pdf_clean=clean, chart=chart)
+                                          pdf_clean=clean, chart=chart,
+                                          letters=options["letters"], colored=options["colored"])
             if not r["numbers"]:
                 for p in (marked, clean):
                     try:

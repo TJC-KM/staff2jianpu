@@ -45,7 +45,8 @@ def kind_of(r):
 def run_one(src, out):
     """標一份譜，回傳要比對的摘要。"""
     lines = []
-    r = staff2jianpu.annotate(src, out, log=lambda *a: lines.append(" ".join(str(x) for x in a)))
+    # 用彩色標：signature() 靠顏色分出標上去的字（黑白、英文字的位置判斷都一樣）
+    r = staff2jianpu.annotate(src, out, colored=True, log=lambda *a: lines.append(" ".join(str(x) for x in a)))
     result = {"結果": kind_of(r), "數字": r["numbers"], "訊息": [ln.split(" → ")[0] for ln in lines]}
     if os.path.exists(out):
         text, dots = signature(out)

@@ -101,7 +101,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         for src, ref in zip(args[::2], args[1::2]):
             new = os.path.join(tmp, "new.pdf")
-            staff2jianpu.annotate(src, new, size=size, log=lambda *a: None)
+            staff2jianpu.annotate(src, new, size=size, colored=True, log=lambda *a: None)
             if only_values:
                 a, b = values(ref), values(new)
                 same = same_values(a, b, print)

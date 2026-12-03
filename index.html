@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>五線譜加簡譜</title>
-<meta name="description" content="選一份打譜軟體匯出的 PDF，自動在人聲五線譜的上下方標出彩色簡譜數字。">
+<meta name="description" content="選一份打譜軟體匯出的 PDF，自動在人聲五線譜的上下方標出簡譜數字。">
 <meta property="og:title" content="五線譜加簡譜">
-<meta property="og:description" content="選一份打譜軟體匯出的 PDF，自動在人聲五線譜的上下方標出彩色簡譜數字。">
+<meta property="og:description" content="選一份打譜軟體匯出的 PDF，自動在人聲五線譜的上下方標出簡譜數字。">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://jianpu.liming-tjc.org/">
 <!-- LINE 預覽卡片的圖（tools/og_image.py 產生）。換網域時 og:url、og:image、CNAME 都要改 -->
@@ -40,6 +40,10 @@
   .sizes { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
   .sizes label { gap: 6px; }
   .options input { width: 24px; height: 24px; flex: none; }
+  /* 寫數字或英文字、黑白或彩色：小一點，不搶主要設定 */
+  .sizes.mini { font-size: 16px; gap: 14px; }
+  .options .mini label { padding: 2px 0; }
+  .options .mini input { width: 20px; height: 20px; }
   .chart-preview { display: block; width: min(100% - 34px, 300px); margin: 0 0 4px 34px; }
   #state { min-height: 1.6em; margin: 16px 0 8px; color: var(--muted); }
   progress { width: 100%; height: 14px; }
@@ -142,7 +146,7 @@
   </svg>
 
   <h1>五線譜加簡譜</h1>
-  <p class="lead">在人聲五線譜的上下方標出彩色簡譜數字。</p>
+  <p class="lead">在人聲五線譜的上下方標出簡譜數字。</p>
 
   <p class="tip" id="line-tip" hidden>在 LINE 裡打開的話，可能沒辦法下載結果。請點右上角「⋯」→「用預設瀏覽器開啟」。</p>
   <!-- 電腦版提示：電腦上連到最下面的下載，手機、平板請他用電腦打開 -->
@@ -170,6 +174,17 @@
       <label><input type="radio" name="size" value="7"> 小</label>
       <label><input type="radio" name="size" value="8" checked> 中</label>
       <label><input type="radio" name="size" value="9"> 大</label>
+    </div>
+    <!-- 寫數字或英文字、黑白或彩色；桌面版 app_gui.py 也有一樣的選項，要一起改 -->
+    <div class="sizes mini" role="radiogroup" aria-label="寫數字或英文字">
+      <span>寫成：</span>
+      <label><input type="radio" name="letters" value="0" checked> 數字 1 2 3</label>
+      <label><input type="radio" name="letters" value="1"> 英文字 d r m</label>
+    </div>
+    <div class="sizes mini" role="radiogroup" aria-label="顏色">
+      <span>顏色：</span>
+      <label><input type="radio" name="color" value="0" checked> 黑白</label>
+      <label><input type="radio" name="color" value="1"> 彩色（每一部不同色）</label>
     </div>
     <label><input type="checkbox" id="blank" checked> 轉調的小節和前一小節留白（自己手寫）</label>
     <label><input type="checkbox" id="chart"> 第一頁左上角附上升降記號對照圖</label>
@@ -240,7 +255,7 @@
     </div>
 
     <p class="step">③ 選掃描的 PDF 檔送出</p>
-    <p class="hint">數字大小、轉調留白、升降記號對照圖，照上面的設定。</p>
+    <p class="hint">數字大小、數字或英文字、顏色、轉調留白、升降記號對照圖，照上面的設定。</p>
     <label class="big-btn" id="scan-pick" role="button" aria-disabled="false">
       選擇掃描的 PDF 檔送出
       <input type="file" id="scan-file" accept="application/pdf,.pdf" hidden>
@@ -260,7 +275,7 @@
     </div>
     <p class="hint">檔案約 170 MB。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
     <!-- 發新版時跟 app_gui.py 的 VERSION、VERSION_DATE 一起改 -->
-    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 3 日</strong>的版本（v1.3）。電腦版不會自動更新，視窗最下面寫的日期比這個舊，請重新下載。</p>
+    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 3 日</strong>的版本（v1.4）。電腦版不會自動更新，視窗最下面寫的日期比這個舊，請重新下載。</p>
     <details>
       <summary>下載後怎麼打開？</summary>
       <p class="os">Windows</p>
@@ -301,6 +316,10 @@
 <script src="share-link.js" data-title="五線譜加簡譜" data-emoji="🎵"></script>
 <script>
   const $ = (id) => document.getElementById(id);
+  // 「寫成」「顏色」兩組選項：選了第二個（英文字、彩色）回傳 true
+  function checkedOn(name) {
+    return document.querySelector('input[name="' + name + '"]:checked').value === "1";
+  }
   // 讀譜程式（約 25 MB）等使用者選了檔案才開始下載，打開網頁時不下載
   let worker = null;
   let ready = false, busy = false, waiting = null, outFile = null, outUrl = null, currentName = "";
@@ -515,7 +534,8 @@
     setState("處理中：" + file.name);
     const bytes = await file.arrayBuffer();
     const size = Number(document.querySelector('input[name="size"]:checked').value);
-    worker.postMessage({ name: file.name, bytes, size, blank: $("blank").checked, chart: $("chart").checked }, [bytes]);
+    worker.postMessage({ name: file.name, bytes, size, blank: $("blank").checked, chart: $("chart").checked,
+                         letters: checkedOn("letters"), color: checkedOn("color") }, [bytes]);
   }
 
   function finish(r, bytes) {
@@ -736,7 +756,8 @@
       // text/plain：瀏覽器不用先問 Apps Script 允不允許跨網站（它不回應那種詢問）
       const res = await fetch(SCAN_URL, {
         method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked, chart: $("chart").checked }),
+        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked, chart: $("chart").checked,
+                               letters: checkedOn("letters"), color: checkedOn("color") }),
       });
       const r = await res.json();
       if (r.ok) {

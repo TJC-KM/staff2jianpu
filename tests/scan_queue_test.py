@@ -98,6 +98,22 @@ def chart_rects(msg):
     return rects, pg.rect
 
 
+def mark_style(msg):
+    """信的附件上標的字（Helvetica）：有哪些字、哪些顏色（0 = 黑色）"""
+    pdf = fitz.open(stream=next(msg.iter_attachments()).get_content(), filetype="pdf")
+    chars, colors = set(), set()
+    for pg in pdf:
+        for b in pg.get_text("rawdict")["blocks"]:
+            for line in b.get("lines", []):
+                for sp in line["spans"]:
+                    if "Helvetica" in sp["font"]:
+                        for c in sp["chars"]:
+                            if c["c"].strip():
+                                chars.add(c["c"])
+                                colors.add(sp["color"])
+    return chars, colors
+
+
 def state():
     urllib.request.urlopen(URL + "dump").read()
     with open(os.path.join(dump_dir, "state.json"), encoding="utf-8") as f:
@@ -124,7 +140,7 @@ try:
     check(r["ok"] and r["ways"] == ["Email", "LINE"] and r["ahead"] == 0, f"Email＋LINE：{r}")
     r = submit(good, lineName="李大同")
     check(not r["ok"] and "不只一位" in r["error"], f"同名兩位、沒填 Email 不收：{r}")
-    r = submit(good2, lineName="陳不在", email="b@example.com", size=9, blank=False)
+    r = submit(good2, lineName="陳不在", email="b@example.com", size=9, blank=False, letters=True, color=True)
     check(r["ok"] and r["ways"] == ["Email"] and "找不到" in r["note"] and r["ahead"] == 1, f"名字找不到但有 Email：{r}")
     r = submit(good, lineName="-")
     check(not r["ok"] and "找不到" in r["error"], f"名字是 - 不收：{r}")
@@ -148,7 +164,8 @@ try:
     check(len(rows) == 6, f"派工記錄 6 筆（實際 {len(rows)}）")
     check(rows[0]["Email"] == "a@example.com" and rows[0]["LINE 姓名"] == "王小明" and rows[0]["LINE 編號"] == "Uaaa", "第 1 筆欄位")
     check(rows[0]["設定"] == "數字 8 點、轉調前後留白、附對照圖", "第 1 筆設定有附對照圖")
-    check(rows[1]["設定"] == "數字 9 點、轉調前後照標" and rows[1]["LINE 編號"] == "", "第 2 筆設定、沒有 LINE 編號")
+    check(rows[1]["設定"] == "數字 9 點、轉調前後照標、寫英文字、彩色" and rows[1]["LINE 編號"] == "",
+          "第 2 筆設定（英文字、彩色）、沒有 LINE 編號")
     check(all(r["狀態"] == "待處理" for r in rows), "都是待處理")
     check(s["tz"]["JOB"] == "Asia/Taipei", "派工記錄的時區改成台北")
     t = head.index("收件時間") + 1
@@ -213,6 +230,12 @@ try:
     check(orange[0] > 0 and orange[1] == 0, f"橘框標記那份有橘色記號、列印用那份沒有：{orange}")
     check(len(chart_rects(sent[0])[0]) == 1 and len(chart_rects(sent[1])[0]) == 1, "有勾對照圖：兩份第一頁都有對照圖")
     check(len(chart_rects(sent[4])[0]) == 0, "沒勾對照圖：沒有對照圖")
+    digits, letters = set("1234567"), set("drmfslt")
+    chars, colors = mark_style(sent[0])
+    check(chars & digits and not chars & letters and colors == {0}, f"預設：黑色數字（字={sorted(chars)} 顏色={colors}）")
+    chars, colors = mark_style(sent[2])
+    check(chars & letters and not chars & digits and colors and 0 not in colors,
+          f"選英文字、彩色：彩色英文字（字={sorted(chars)} 顏色={colors}）")
     raw = sent[0].as_bytes()
     check(email.message_from_bytes(raw)["From"] is not None, "寄件人有寫")
     with open(os.path.join(dump_dir, "mail1.eml"), "wb") as f:

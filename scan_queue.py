@@ -209,7 +209,8 @@ def handle(job, exe):
                 return
             chart = CHART if job.get("chart") else None
             r = annotate_scan(src, out, omr, size=job["size"], blank_key_change=job["blank"], log=note,
-                              pdf_clean=clean_out, chart=chart)
+                              pdf_clean=clean_out, chart=chart,
+                              letters=job.get("letters", False), colored=job.get("color", False))
         except subprocess.TimeoutExpired:
             give_up(job, "電腦辨識太久，沒有完成")
             return

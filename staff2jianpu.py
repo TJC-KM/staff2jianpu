@@ -3,8 +3,9 @@
 只適用於「向量 PDF」：打譜軟體直接輸出的 PDF（音符是字型符號，有精確座標）。
 支援的音樂字型：
 - Finale 舊版 Maestro 字型
+- Sibelius 的 Opus 字型，和沒有偏一碼的 Maestro（Sonata 相容的原碼）
 - SMuFL 標準字型：MuseScore 3 以後（MScore、Leland）、Dorico（Bravura）、新版 Finale（Finale Maestro）
-- MuseScore 2 的 MScore 舊字型（整份用上面兩種都認不出符頭時才用）
+- MuseScore 2 的 MScore 舊字型（整份用上面幾種都認不出符頭時才用）
 掃描檔（圖片）沒有這些資訊，不支援。
 
 用法：
@@ -14,7 +15,9 @@
 規則：
 - 人聲譜表：譜表大小不一時取小的那組（Finale 合唱譜慣例）；一樣大時取下方有中文歌詞的譜表
   （判斷錯可以用 --vocal 指定每一行的第幾個譜表，例如 --vocal 1,2）
-  大小不同但同一行裡沒有大小不同的譜表（總譜接分譜），或找不到中文歌詞時，改看譜表左邊的名稱（S.、Alto…）
+  大小不同但同一行裡沒有大小不同的譜表（總譜接分譜），或找不到中文歌詞時，改看譜表左邊的名稱（S.、Alto…），
+  再不行看英文歌詞；有歌詞的譜表跟它同一個括弧裡的譜表也算人聲
+- 頁首兩行的小節號往回跳 = 下一首（總譜後面接分譜）：換曲的地方不算轉調、連結線不接過去
 - 同一行譜上有兩個聲部時：上聲部（女高／男高）數字寫在譜表上方，下聲部（女低／男低）寫在下方
 - 只有一條旋律（齊唱）時只寫在上方
 - 被連結線連起來的第二個音不寫數字（包括跨行的連結線）
@@ -24,7 +27,7 @@
 import argparse
 import sys
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
 try:
@@ -72,19 +75,82 @@ MSCORE2 = GlyphSet(
     rests={"": 1, "": 0, "": 0, "": 0, "": 0, "": 0},
 )
 MSCORE2_CHARS = set(MSCORE2.noteheads) | set(MSCORE2.clefs) | set(MSCORE2.rests) | set(MSCORE2.accidentals)
+# Sonata 相容字型照原本的字元碼抽出：Sibelius 的 Opus，和沒有偏一碼的 Finale Maestro（例如 MaestroWide）
+SONATA = GlyphSet(
+    "Sonata 相容（Opus、Maestro）",
+    noteheads={"œ": "filled", "˙": "half", "w": "whole"},
+    accidentals={"b": -1, "n": 0, "#": 1},
+    clefs={"&": "treble", "?": "bass", "V": "treble8"},  # V = 高音譜號下八度（推測，尚未遇到）
+    rests=dict(MAESTRO.rests),
+)
+SONATA_FONTS = ("Opus", "OpusStd")  # Sibelius 的音樂字型（OpusText、OpusSpecial 不是音符）
 
 
-def glyph_set(font, text, mscore2=False):
-    """mscore2：整份譜用上面兩種字型都讀不到符頭時才打開（見 annotate），讀得到的譜完全不受影響。"""
+def glyph_set(font, text, mode=frozenset()):
+    """mode 是整份譜的讀法（見 reading_mode）：原本讀得到的譜都是空的，走的路跟以前一樣。"""
     if "Text" in font:  # MScoreText、BravuraText：表情記號、速度記號用的文字字型
         return None
-    if mscore2 and "MScore" in font and any(c in MSCORE2_CHARS for c in text):
+    if "mscore2" in mode and "MScore" in font and any(c in MSCORE2_CHARS for c in text):
         return MSCORE2
     if any(0xE000 <= ord(c) <= 0xF8FF for c in text):
         return SMUFL
     if "Maestro" in font:
+        if "maestro_plain" in mode:
+            return SONATA
         return MAESTRO
+    if font.split("+")[-1] in SONATA_FONTS:
+        return SONATA
     return None
+
+
+def reading_mode(pages):
+    """整份譜要不要換讀法。只在原本的讀法讀不到東西時才換，原本讀得到的譜回傳空集合。
+    - mscore2：整份都認不出符頭 → 試 MuseScore 2 的舊字型
+    - maestro_plain：Maestro 字型裡只有原碼的譜號（& ?），沒有偏一碼的譜號（% >）和臨時記號（α ∀ µ）"""
+    mode = set()
+    if not any(has_noteheads(p["raw"]) for p in pages):
+        mode.add("mscore2")
+    plain = shifted = False
+    for p in pages:
+        for b in p["raw"]["blocks"]:
+            for l in b.get("lines", []):
+                for s in l["spans"]:
+                    if "Maestro" in s["font"] and "Text" not in s["font"]:
+                        cs = {ch["c"] for ch in s["chars"]}
+                        plain = plain or bool(cs & {"&", "?"})
+                        shifted = shifted or bool(cs & {"%", ">", "α", "∀", "µ", "μ"})
+    if plain and not shifted:
+        mode.add("maestro_plain")
+    return frozenset(mode)
+
+
+def notehead_ratio(pages, mode):
+    """符頭字型大小是線距的幾倍。一般是 4 倍；整份都沒有 4 倍左右的符頭時（例如 iPad 版 MuseScore 的 3.8 倍），
+    改用這份譜自己的大小。"""
+    ratios = []
+    for p in pages:
+        if not p["staves"]:
+            continue
+        for b in p["raw"]["blocks"]:
+            for l in b.get("lines", []):
+                for s in l["spans"]:
+                    text = "".join(ch["c"] for ch in s["chars"])
+                    gs = glyph_set(s["font"], text, mode)
+                    if not gs:
+                        continue
+                    for ch in s["chars"]:
+                        if ch["c"] not in gs.noteheads:
+                            continue
+                        oy = ch["origin"][1]
+                        st = min(p["staves"], key=lambda S: abs(S.mid - oy))
+                        if abs(s["size"] - 4 * st.sp) <= 0.6:
+                            return 4.0
+                        if st.top - 6 * st.sp < oy < st.bottom + 6 * st.sp:
+                            ratios.append(s["size"] / st.sp)
+    if not ratios:
+        return 4.0
+    ratios.sort()
+    return ratios[len(ratios) // 2]
 
 
 LETTERS = "CDEFGAB"
@@ -172,6 +238,17 @@ def find_staves(drawings):
                     rows[round((a.y + b.y) / 2, 1)].append((min(a.x, b.x), max(a.x, b.x)))
     lines = []
     for y, segs in rows.items():
+        # 括弧在最上、最下一條線的左端畫一小段勾，沒有跟線連在一起的短段（不到 20）不算
+        runs = []
+        for s0, s1 in sorted(segs):
+            if runs and s0 - runs[-1][1] <= 1.5:
+                runs[-1][1] = max(runs[-1][1], s1)
+                runs[-1][2].append((s0, s1))
+            else:
+                runs.append([s0, s1, [(s0, s1)]])
+        segs = [s for r0, r1, parts in runs if r1 - r0 >= 20 for s in parts]
+        if not segs:
+            continue
         x0, x1 = min(s[0] for s in segs), max(s[1] for s in segs)
         covered = sum(s1 - s0 for s0, s1 in segs)
         if x1 - x0 > 60 and covered > 0.8 * (x1 - x0):  # 加線、符槓不會連成一整條
@@ -252,6 +329,16 @@ def group_systems(staves, vlines):
     return systems
 
 
+def system_barlines(sys_staves, vlines):
+    """只有鋼琴的行沒有讀音符：用從第一個譜表頂端貫穿到最後一個譜表底端的直線當小節線。
+    只有一個譜表的行分不出符桿和小節線，不算。"""
+    if len(sys_staves) < 2:
+        return []
+    first, last = sys_staves[0], sys_staves[-1]
+    return sorted({round(x, 1) for x, y1, y2, w in vlines
+                   if y1 <= first.top + 0.6 and y2 >= last.bottom - 0.6 and first.x0 + 1 < x < first.x1 + 1})
+
+
 def is_lyric_char(c, font):
     o = ord(c)
     return 0x4E00 <= o <= 0x9FFF or 0x3400 <= o <= 0x4DBF or ("Lyric" in font and c.isalpha())
@@ -270,6 +357,30 @@ def text_chars(raw):
     return out
 
 
+def drop_running_text(pages):
+    """頁尾每頁都印的字（例如「中區大專福音市集」）不是歌詞：最後一個譜表下面、兩頁以上在同一高度印一樣的字
+    （頁碼數字不算）就拿掉。"""
+    per_page = []
+    for p in pages:
+        lines = defaultdict(list)
+        if p["staves"]:
+            last = max(st.bottom for st in p["staves"])
+            for ch in p["chars"]:
+                if ch[1] > last:
+                    lines[round(ch[1])].append(ch)
+        keyed = {}
+        for y, chs in lines.items():
+            text = "".join(c for x, _, c, f, size in sorted(chs) if not (c.isdigit() or c.isspace()))
+            if text:
+                keyed[(y, text)] = chs
+        per_page.append(keyed)
+    count = Counter(k for keyed in per_page for k in keyed)
+    for p, keyed in zip(pages, per_page):
+        drop = {id(ch) for k, chs in keyed.items() if count[k] >= 2 for ch in chs}
+        if drop:
+            p["chars"] = [ch for ch in p["chars"] if id(ch) not in drop]
+
+
 def mark_lyrics(systems, chars):
     for sys_staves in systems:
         for i, st in enumerate(sys_staves):
@@ -283,24 +394,63 @@ def mark_lyrics(systems, chars):
 
 
 def printed_measure_number(first_staff, chars):
-    """行首上方印的小節號碼。"""
+    """行首上方印的小節號碼（MuseScore 2 印得比較大，到 3 倍線距）。"""
     st = first_staff
-    digits = sorted((x, c) for x, y, c, f, size in chars
+    digits = sorted((x, c, size) for x, y, c, f, size in chars
                     if c.isdigit() and st.x0 - 6 * st.sp <= x <= st.x0 + 6 * st.sp
-                    and st.top - 6 * st.sp <= y <= st.top + 0.5 and size < 2.5 * st.sp)
+                    and st.top - 6 * st.sp <= y <= st.top + 0.5 and size < 3 * st.sp)
     if not digits:
         return None
     num = digits[0][1]
-    for (xa, _), (xb, c) in zip(digits, digits[1:]):
-        if xb - xa > 1.2 * st.sp:
+    for (xa, _, size), (xb, c, _) in zip(digits, digits[1:]):
+        # 數字之間的距離：一般大小看線距；大字（2.5 倍線距以上）的字寬比較寬，改看字的大小
+        gap = 1.2 * st.sp if size < 2.5 * st.sp else 0.7 * size
+        if xb - xa > gap:
             break
         num += c
     return int(num)
 
 
 # ---- 讀一個人聲譜表上的符號 ----
-def attached(x, y1, y2, n):
-    return (abs(x - n.x0) < 0.7 or abs(x - n.x1) < 0.7) and y1 - 1.3 <= n.y <= y2 + 1.3
+def attached(x, y1, y2, n, tol=0.7):
+    return (abs(x - n.x0) < tol or abs(x - n.x1) < tol) and y1 - 1.3 <= n.y <= y2 + 1.3
+
+
+def stem_tolerance(pages, mode, ratio):
+    """符桿離符頭邊緣多遠還算接在一起。一般在 0.7 以內；Sibelius 有一半的符桿離 1.5，
+    認不出來會被當成小節線。整份譜有三成以上的直線落在 0.7～2.5 之間，才放寬到涵蓋它們（看前 5 頁）。"""
+    dists = []
+    sampled = 0
+    for p in pages:
+        if not p["staves"]:
+            continue
+        sampled += 1
+        if sampled > 5:
+            break
+        heads = []
+        for b in p["raw"]["blocks"]:
+            for l in b.get("lines", []):
+                for s in l["spans"]:
+                    gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]), mode)
+                    if not gs:
+                        continue
+                    for ch in s["chars"]:
+                        if ch["c"] in gs.noteheads:
+                            st = min(p["staves"], key=lambda S: abs(S.mid - ch["origin"][1]))
+                            if abs(s["size"] - ratio * st.sp) <= 0.6:
+                                heads.append((ch["bbox"][0], ch["bbox"][2], ch["origin"][1]))
+        lines = sorted(p["vlines"])
+        xs = [v[0] for v in lines]
+        for x0, x1, y in heads:
+            for x, y1, y2, w in lines[bisect_left(xs, x0 - 3):bisect_right(xs, x1 + 3)]:
+                if y1 - 1.3 <= y <= y2 + 1.3:
+                    d = min(abs(x - x0), abs(x - x1))
+                    if d < 3:
+                        dists.append(d)
+    far = sorted(d for d in dists if 0.7 <= d < 2.5)
+    if not dists or len(far) < 0.3 * len(dists):
+        return 0.7
+    return min(far[int(0.9 * (len(far) - 1))] + 0.3, 2.5)
 
 
 def has_noteheads(raw):
@@ -315,11 +465,13 @@ def has_noteheads(raw):
     return False
 
 
-def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mscore2=False):
+def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozenset(), ratio=4.0, tol=0.7):
+    """mode、ratio、tol：整份譜的讀法、符頭大小、符桿離符頭多遠還算接著（見 reading_mode、notehead_ratio、
+    stem_tolerance）。"""
     for b in raw["blocks"]:
         for l in b.get("lines", []):
             for s in l["spans"]:
-                gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]), mscore2)
+                gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]), mode)
                 if not gs:
                     continue
                 for ch in s["chars"]:
@@ -329,7 +481,7 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mscore2=Fal
                     st = min(page_staves, key=lambda S: abs(S.mid - oy))  # 離哪個譜表最近（含鋼琴）
                     if not st.vocal or not (st.top - 6 * st.sp < oy < st.bottom + 6 * st.sp):
                         continue
-                    full = abs(s["size"] - 4 * st.sp) <= 0.6  # 一般大小；裝飾音比較小，不算
+                    full = abs(s["size"] - ratio * st.sp) <= 0.6  # 一般大小；裝飾音比較小，不算
                     if c in gs.noteheads and full:
                         st.notes.append(Note(x0, x1, oy, gs.noteheads[c]))
                         fonts_seen.add(gs.name)
@@ -355,8 +507,8 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mscore2=Fal
             if y2 < lo_y or y1 > hi_y:
                 continue  # 別的譜表的線
             # 只看符頭左緣在 x 附近（符桿在符頭左右兩側，符頭寬不超過 12）的音
-            near = by_x[bisect_left(xs, x - 12):bisect_right(xs, x + 0.7)]
-            touching = [n for n in near if attached(x, y1, y2, n)]
+            near = by_x[bisect_left(xs, x - 12):bisect_right(xs, x + tol)]
+            touching = [n for n in near if attached(x, y1, y2, n, tol)]
             if touching and w < 1.5:
                 s = Stem(x, y1, y2, touching)
                 for n in touching:
@@ -486,15 +638,51 @@ def at(xs_items, x, default):
     return cur
 
 
-def measures(st):
-    """[(x0, x1, 第一個音或休止符的 x)]：只算有音符或休止符的小節（行尾提醒調號那一段不算）。"""
+def all_measures(st):
+    """[(x0, x1, 第一個音或休止符的 x)]：小節線之間的每一段；沒有音符和休止符的段，第三項是 None
+    （多小節休止、行尾提醒調號那一段）。"""
     bars = [st.x0] + [b for b in st.barlines if b > st.x0 + 1] + [st.x1 + 1]
     out = []
     for a, b in zip(bars, bars[1:]):
         xs = [n.x0 for n in st.notes if a <= n.x0 < b] + [rx for rx, _ in st.rests if a <= rx < b]
-        if xs:
-            out.append((a, b, min(xs)))
+        out.append((a, b, min(xs) if xs else None))
     return out
+
+
+def measures(st):
+    """[(x0, x1, 第一個音或休止符的 x)]：只算有音符或休止符的小節（行尾提醒調號那一段不算）。"""
+    return [m for m in all_measures(st) if m[2] is not None]
+
+
+def music_digits(raw):
+    """音樂字型裡的數字（拍號、多小節休止的小節數）：[(左, 右, 基準線 y, 數字)]。SMuFL 的數字在私用區。"""
+    out = []
+    for b in raw["blocks"]:
+        for l in b.get("lines", []):
+            for s in l["spans"]:
+                font = s["font"]
+                if "Text" in font:
+                    continue
+                if not (glyph_set(font, "".join(ch["c"] for ch in s["chars"]))
+                        or any(k in font for k in ("Maestro", "MScore", "Opus"))):
+                    continue
+                for ch in s["chars"]:
+                    o = ord(ch["c"])
+                    if 0xE080 <= o <= 0xE089:
+                        out.append((ch["bbox"][0], ch["bbox"][2], ch["origin"][1], str(o - 0xE080)))
+                    elif ch["c"].isdigit():
+                        out.append((ch["bbox"][0], ch["bbox"][2], ch["origin"][1], ch["c"]))
+    return out
+
+
+def multirest_count(st, a, b, digits):
+    """沒有音符的一段是不是多小節休止（譜表上方印「3」「16」）：是就回傳幾小節，不是回傳 0。
+    拍號的數字在譜表裡面，不算。"""
+    ds = sorted((x0, c) for x0, x1, y, c in digits
+                if a < x0 and x1 < b and st.top - 4 * st.sp <= y < st.top)
+    if not ds:
+        return 0
+    return int("".join(c for _, c in ds))
 
 
 # ---- 聲部 ----
@@ -839,12 +1027,82 @@ def choose_vocal(pages, vocal_override):
         for sys_staves in p["systems"]:
             for st in sys_staves:
                 st.vocal = (len(sys_staves), st.idx) in with_lyrics
+    bracket = BRACKET_NOTE if add_bracketed(pages) else ""
     sizes = sorted({n for n, _ in with_lyrics})
     desc = "；".join(f"{n} 個譜表的行取第 {'、'.join(str(i + 1) for c, i in sorted(with_lyrics) if c == n)} 個"
                     for n in sizes)
     if desc:
-        return f"依歌詞位置：{desc}"
-    return vocal_by_names(pages) or "找不到有歌詞的譜表"  # 沒有中文歌詞（例如英文譜）：照譜表名稱
+        return f"依歌詞位置：{desc}{bracket}"
+    # 沒有中文歌詞（例如英文譜）：照譜表名稱，再不行看英文歌詞
+    return vocal_by_names(pages) or vocal_by_latin_lyrics(pages) or "找不到有歌詞的譜表"
+
+
+def latin_band(sys_staves, i, st, chars):
+    """譜表下方（跟中文歌詞同一個範圍）的英文字母：[(x, 字, (字型, 大小))]"""
+    lo = st.bottom + 0.5 * st.sp
+    hi = st.bottom + 10 * st.sp
+    if i + 1 < len(sys_staves):
+        hi = min(hi, sys_staves[i + 1].top)
+    return [(x, c, (f, round(size, 1))) for x, y, c, f, size in chars
+            if lo < y < hi and st.x0 <= x <= st.x1 and c.isascii() and c.isalpha()]
+
+
+def vocal_by_latin_lyrics(pages):
+    """英文歌詞：譜表下方最常用的那種字（字型＋大小）當歌詞，T.B. Unison 這類提示、註腳的字比較小，不算。
+    同一種字有三個字以上的譜表算有歌詞，跟中文歌詞一樣依「這一行有幾個譜表、第幾個」套用到整份。
+    找不到就回傳 None、什麼都不改。"""
+    styles = Counter()
+    for p in pages:
+        for sys_staves in p["systems"]:
+            for i, st in enumerate(sys_staves):
+                styles.update(style for _, _, style in latin_band(sys_staves, i, st, p["chars"]))
+    if not styles:
+        return None
+    top = styles.most_common(1)[0][1]
+    if top < 40:  # 只有零星幾個字，不像歌詞
+        return None
+    lyric_styles = {k for k, v in styles.items() if v >= 0.3 * top}
+    with_lyrics = set()
+    for p in pages:
+        for sys_staves in p["systems"]:
+            for i, st in enumerate(sys_staves):
+                xs = sorted(x for x, _, style in latin_band(sys_staves, i, st, p["chars"]) if style in lyric_styles)
+                words = sum(1 for k in range(len(xs)) if k == 0 or xs[k] - xs[k - 1] > 1.2 * st.sp)
+                if words >= 3:
+                    with_lyrics.add((len(sys_staves), st.idx))
+    if not with_lyrics:
+        return None
+    for p in pages:
+        for sys_staves in p["systems"]:
+            for st in sys_staves:
+                st.vocal = (len(sys_staves), st.idx) in with_lyrics
+    bracket = BRACKET_NOTE if add_bracketed(pages) else ""
+    sizes = sorted({n for n, _ in with_lyrics})
+    desc = "；".join(f"{n} 個譜表的行取第 {'、'.join(str(i + 1) for c, i in sorted(with_lyrics) if c == n)} 個"
+                    for n in sizes)
+    return f"依英文歌詞位置：{desc}{bracket}"
+
+
+BRACKET_NOTE = "（加上跟它在同一個括弧裡的譜表）"
+
+
+def add_bracketed(pages):
+    """有歌詞的譜表在括弧（合唱譜表左邊的粗直線）裡時，同一個括弧裡的譜表都算人聲
+    （例如男聲譜表跟女聲共用歌詞、自己下面沒有字）。只會多加、不會拿掉；回傳加了幾個。"""
+    added = 0
+    for p in pages:
+        for sys_staves in p["systems"]:
+            x0, sp = sys_staves[0].x0, sys_staves[0].sp
+            for x, y1, y2, w in p["vlines"]:
+                if not (x0 - 4 * sp < x < x0 - 1.5):  # 行首那條線在 x0 上，不是括弧
+                    continue
+                inside = [st for st in sys_staves if y1 <= st.top + 1 and st.bottom - 1 <= y2]
+                if len(inside) >= 2 and any(st.vocal for st in inside):
+                    for st in inside:
+                        if not st.vocal:
+                            st.vocal = True
+                            added += 1
+    return added
 
 
 # 譜表左邊的名稱 → 聲部；空字串 = 是人聲，但看不出哪一部（照譜號判斷）
@@ -989,14 +1247,20 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
         vlines = vertical_lines(drawings)
         systems = group_systems(staves, vlines)
         chars = text_chars(raw)
-        mark_lyrics(systems, chars)
         pages.append(dict(page=page, drawings=drawings, raw=raw, staves=staves,
-                          vlines=vlines, systems=systems, chars=chars))
+                          vlines=vlines, systems=systems, chars=chars, mdigits=music_digits(raw)))
+    drop_running_text(pages)
+    for p in pages:
+        mark_lyrics(p["systems"], p["chars"])
     vocal_desc = choose_vocal(pages, vocal_override)
     log(f"人聲譜表：{vocal_desc}")
 
     fonts_seen = set()
-    mscore2 = not any(has_noteheads(p["raw"]) for p in pages)
+    mode = reading_mode(pages)
+    ratio = notehead_ratio(pages, mode)
+    tol = stem_tolerance(pages, mode, ratio)
+    if debug:
+        log(f"讀法：{'、'.join(sorted(mode)) or '一般'}，符頭大小 = 線距 × {ratio:.2f}，符桿距離 {tol:.1f} 以內")
     for p in pages:
         for sys_staves in p["systems"]:
             role = 0
@@ -1006,7 +1270,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
                     role += 1
         p["vocal"] = [st for st in p["staves"] if st.vocal]
         if p["vocal"]:
-            collect(p["staves"], p["vocal"], p["raw"], p["vlines"], curves(p["drawings"]), fonts_seen, mscore2)
+            collect(p["staves"], p["vocal"], p["raw"], p["vlines"], curves(p["drawings"]), fonts_seen, mode, ratio, tol)
     log(f"音樂字型：{'、'.join(sorted(fonts_seen)) or '沒有讀到音符'}")
 
     # 第一輪：算每個音的級數
@@ -1031,33 +1295,49 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
                 log(f"p{pno} 行{st.sys + 1} 譜表{st.idx + 1} y={st.top:.1f} 譜號={[c for _, c in st.clefs][:2]} "
                     f"調號={keys} 小節線={len(st.barlines)} 音符={len(st.notes)} 標記={len(pairs)}")
 
-    # 換行的連結線：每一行跟上一行同位置的人聲譜表配對
+    # 小節編號與轉調
+    seq = []  # 全曲人聲小節：(頁, 行, x0, x1, 主音, 小節號)
+    starts = set()  # 新的一首（例如總譜後面接分譜）從 seq 的第幾個小節開始
+    number = 1
+    last_printed = None
+    for pi, p in enumerate(pages):
+        page_first = len(seq)
+        for si, sys_staves in enumerate(p["systems"]):
+            printed = printed_measure_number(sys_staves[0], p["chars"])
+            if printed is not None:
+                if last_printed is not None and printed < last_printed and si < 2:
+                    # 頁首兩行的小節號往回跳 = 下一首。沒印第 1 小節時往回推到第 1 小節，最多推到這頁開頭
+                    begin = max(page_first, len(seq) - (printed - 1))
+                    starts.add(begin)
+                    seq[begin:] = [m[:5] + (k + 1,) for k, m in enumerate(seq[begin:])]
+                number = printed
+                last_printed = printed
+            ref = next((st for st in sys_staves if st.vocal), None)
+            if ref is None:  # 只有鋼琴的行：用貫穿整行的小節線數小節
+                bars = [sys_staves[0].x0] + system_barlines(sys_staves, p["vlines"]) + [sys_staves[0].x1]
+                number += sum(1 for a, b in zip(bars, bars[1:]) if b - a > 4 * sys_staves[0].sp) or 1
+                continue
+            for a, b, first in all_measures(ref):
+                if first is None:  # 多小節休止照印的數字算；行尾提醒調號那一段不算
+                    number += multirest_count(ref, a, b, p["mdigits"])
+                    continue
+                tonic = at(ref.keys, first, NO_KEY)[2]
+                seq.append((pi, ref.sys, a, b, tonic, number))
+                number += 1
+    piece_lines = {seq[b][:2] for b in starts if b < len(seq)}  # 新的一首從哪一頁、哪一行開始
+
+    # 換行的連結線：每一行跟上一行同位置的人聲譜表配對（不接到下一首）
     prev_line = {}
-    for p in pages:
+    for pi, p in enumerate(pages):
         for sys_id in sorted({st.sys for st in p["vocal"]}):
+            if (pi, sys_id) in piece_lines:
+                prev_line = {}
             line = {st.role: st for st in p["vocal"] if st.sys == sys_id}
             for role, st in line.items():
                 if role in prev_line:
                     match_line_break_ties(prev_line[role], st, all_info)
             prev_line = line
 
-    # 小節編號與轉調
-    seq = []  # 全曲人聲小節：(頁, 行, x0, x1, 主音, 小節號)
-    number = 1
-    for pi, p in enumerate(pages):
-        for sys_staves in p["systems"]:
-            printed = printed_measure_number(sys_staves[0], p["chars"])
-            if printed is not None:
-                number = printed
-            ref = next((st for st in sys_staves if st.vocal), None)
-            if ref is None:  # 只有鋼琴的行：用小節線數小節
-                bars = [sys_staves[0].x0] + [b for b in sys_staves[0].barlines] + [sys_staves[0].x1]
-                number += sum(1 for a, b in zip(bars, bars[1:]) if b - a > 4 * sys_staves[0].sp) or 1
-                continue
-            for a, b, first in measures(ref):
-                tonic = at(ref.keys, first, NO_KEY)[2]
-                seq.append((pi, ref.sys, a, b, tonic, number))
-                number += 1
     def sung_notes(m):
         """這個小節裡要寫數字的音有幾個（全是休止符 = 0，留白也不用補）。"""
         pi, sy, a, b = m[:4]
@@ -1066,7 +1346,10 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
 
     blank = defaultdict(list)  # (頁, 行) → [(x0, x1)]
     blanks_report = []  # (前一小節號, 轉調小節號, 舊調, 新調, 頁, 這兩小節要寫的音數)
-    for prev, cur in zip(seq, seq[1:]):
+    for i in range(1, len(seq)):
+        prev, cur = seq[i - 1], seq[i]
+        if i in starts:
+            continue  # 換到下一首，調號不同不是轉調
         if prev[4] != cur[4]:
             blanks_report.append((prev[5], cur[5], prev[4], cur[4], cur[0] + 1,
                                   sung_notes(prev) + sung_notes(cur)))

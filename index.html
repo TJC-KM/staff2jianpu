@@ -35,7 +35,7 @@
   .big-btn:active { background: var(--blue-dark); }
   .big-btn.green { background: var(--green); }
   .big-btn[aria-disabled="true"] { background: #9db5e0; cursor: wait; }
-  .options { margin: 14px 0 4px; }
+  .options { margin: 0 0 14px; }
   .options label { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
   .sizes { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
   .sizes label { gap: 6px; }
@@ -67,11 +67,7 @@
 
   <p class="tip" id="line-tip" hidden>在 LINE 裡打開的話，可能沒辦法下載結果。請點右上角「⋯」→「用預設瀏覽器開啟」。</p>
 
-  <label class="big-btn" id="pick" role="button" aria-disabled="false">
-    選擇 PDF 檔
-    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
-  </label>
-
+  <!-- 設定放在選檔按鈕上面：選了檔案就馬上開始標，要先設定好 -->
   <div class="options">
     <div class="sizes" role="radiogroup" aria-label="數字大小">
       <span>數字大小：</span>
@@ -84,6 +80,11 @@
     <label><input type="checkbox" id="chart"> 第一頁左上角附上升降記號對照圖</label>
     <img class="chart-preview" src="solfege-chart.png" alt="升降記號對照圖：Do Re Mi Fa Sol La Ti 升半音、降半音的唱名">
   </div>
+
+  <label class="big-btn" id="pick" role="button" aria-disabled="false">
+    選擇 PDF 檔
+    <input type="file" id="file" accept="application/pdf,.pdf" hidden>
+  </label>
 
   <div id="state">第一次使用時，選好檔案後會先下載讀譜程式（約 25 MB），之後就快了。</div>
   <progress id="bar" max="1" value="0" hidden></progress>

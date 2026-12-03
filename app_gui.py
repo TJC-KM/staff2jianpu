@@ -8,6 +8,7 @@
 import hashlib
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -62,42 +63,76 @@ def audiveris_path():
 
 
 def ascii_base():
-    """路徑只有英文字的工作資料夾（C:\\ProgramData\\Staff2Jianpu），每個 Windows 使用者都能建"""
+    """路徑只有英文字的工作資料夾（ProgramData 底下的 Staff2Jianpu），每個 Windows 使用者都能建"""
     base = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "Staff2Jianpu")
     if base.isascii():
         return base
     return None
 
 
-def runnable_audiveris(exe):
-    """Windows 上 Audiveris（Java）的啟動程式，路徑裡有「系統語言編碼」沒有的字就說找不到 java.dll
-    （英文 Windows 遇到「五線譜加簡譜」、中文 Windows 遇到簡體字都會）。
-    路徑有非英文字時，在 ascii_base() 底下建一個連到 Audiveris 資料夾的連結（junction，不複製檔案），從那裡執行；
-    建不起來就照原路徑"""
-    if sys.platform != "win32" or exe is None or exe.isascii():
+def ansi_ok(path):
+    """路徑能不能用 Windows 的「系統語言編碼」寫出來。Audiveris（Java）的啟動程式只認得這種：
+    寫不出來的字（英文 Windows 遇到「五線譜加簡譜」、中文 Windows 遇到簡體字）會說找不到 java.dll"""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    try:
+        path.encode("cp%d" % ctypes.windll.kernel32.GetACP())
+        return True
+    except (UnicodeEncodeError, LookupError):
+        return False
+
+
+def audiveris_needs_copy(exe):
+    return exe is not None and not ansi_ok(exe) and ascii_base() is not None
+
+
+def runnable_audiveris(exe, log=print):
+    """Audiveris 的路徑系統編碼寫不出來時，複製一份到 ascii_base() 底下再從那裡執行（只有第一次要複製，約 165 MB）。
+    資料夾連結（junction）沒有用：Java 會找回真正的路徑。複製不成功就照原路徑"""
+    if not audiveris_needs_copy(exe):
         return exe
     base = ascii_base()
-    if base is None:
-        return exe
     folder = os.path.dirname(exe)
-    link = os.path.join(base, "audiveris-" + hashlib.sha1(folder.encode("utf-8")).hexdigest()[:10])  # 程式搬家就換一個
-    linked = os.path.join(link, os.path.basename(exe))
-    if not os.path.isfile(linked) and not os.path.lexists(link):
+    source = folder + "|" + VERSION  # 同一個資料夾換成新版，要重新複製
+    dest = os.path.join(base, "audiveris-" + hashlib.sha1(source.encode("utf-8")).hexdigest()[:10])
+    copied = os.path.join(dest, os.path.basename(exe))
+    marker = os.path.join(dest, "copied-from.txt")  # 複製完才寫，複製到一半被關掉的下次重來
+    if os.path.isfile(marker):
+        return copied
+    log(f"第一次讀掃描的譜：把辨識程式複製到 {dest}")
+    try:
+        if os.path.isdir(dest):
+            shutil.rmtree(dest)
+        shutil.copytree(folder, dest)
+        with open(marker, "w", encoding="utf-8") as f:
+            f.write(folder + "\n" + VERSION + "\n")
+    except OSError as e:
+        log(f"複製辨識程式失敗：{e}")
+        return exe
+    remove_old_copies(base, dest, folder)
+    return copied
+
+
+def remove_old_copies(base, keep, folder):
+    """用不到的複製品刪掉（每份約 165 MB）：同一個資料夾的舊版，和原來的資料夾已經不在的（程式搬家、刪掉了）"""
+    for name in os.listdir(base):
+        path = os.path.join(base, name)
+        marker = os.path.join(path, "copied-from.txt")
+        if path == keep or not name.startswith("audiveris-") or not os.path.isfile(marker):
+            continue
         try:
-            os.makedirs(base, exist_ok=True)
-            subprocess.run(["cmd", "/c", "mklink", "/J", link, folder], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL, check=False,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            with open(marker, encoding="utf-8") as f:
+                source = f.readline().strip()
+            if source == folder or not os.path.isdir(source):
+                shutil.rmtree(path)
         except OSError:
-            return exe
-    if os.path.isfile(linked):
-        return linked
-    return exe
+            pass
 
 
 def ascii_temp():
-    """Audiveris 的命令列也一樣：暫存資料夾（在使用者名稱底下）有非英文字時，改用 ascii_base() 底下的 tmp"""
-    if sys.platform != "win32" or tempfile.gettempdir().isascii():
+    """Audiveris 的命令列也一樣：暫存資料夾（在使用者名稱底下）系統編碼寫不出來時，改用 ascii_base() 底下的 tmp"""
+    if ansi_ok(tempfile.gettempdir()):
         return
     base = ascii_base()
     if base is None:
@@ -162,7 +197,7 @@ def self_check(report):
     lines.append(f"對照圖：{chart}（{'有' if os.path.exists(chart) else '沒有'}）")
     if not os.path.exists(chart):
         ok = False
-    exe = runnable_audiveris(audiveris_path())
+    exe = runnable_audiveris(audiveris_path(), lines.append)
     lines.append(f"Audiveris：{exe}")
     if exe is None:
         ok = False
@@ -569,11 +604,13 @@ class App:
                 return
             pages = doc.page_count
             doc.close()
+            if audiveris_needs_copy(exe):
+                self.q.put(("scan-prepare", None))
+            exe = runnable_audiveris(exe, self.scan_log)
+            ascii_temp()
             self.q.put(("scan-reading", pages))
             started = time.time()
             limit = 120 + 60 * pages
-            exe = runnable_audiveris(exe)
-            ascii_temp()
             try:
                 omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit)
             except subprocess.TimeoutExpired:
@@ -662,6 +699,10 @@ class App:
                     self.show_status(f"處理中…（{int(fraction * 100)}%）", "busy", [(text, "body")])
                 elif kind == "done":
                     self.finish(*data)
+                elif kind == "scan-prepare":
+                    self.show_status("第一次讀掃描的譜，準備辨識程式…", "busy", [
+                        (f"〈{self.reading_name}〉", "body"),
+                        ("只有第一次要準備，大約要等一分鐘，請不要關掉視窗。", "muted")])
                 elif kind == "scan-reading":
                     self.reading_pages = data
                     self.reading_since = time.time()

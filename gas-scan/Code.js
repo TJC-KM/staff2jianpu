@@ -62,7 +62,7 @@ function submit(body) {
   if (!/\.pdf$/i.test(name)) refuse('請選 PDF 檔（檔名結尾是 .pdf）。');
   const email = String(body.email || '').trim().toLowerCase();
   const lineName = String(body.lineName || '').replace(/\s+/g, '');
-  if (!email && !lineName) refuse('請填 LINE 小幫手登記的名字或 Email，標好才能傳給您。');
+  if (!email && !lineName) refuse('請填名字（含姓氏）或 Email，標好才能傳給您。');
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) refuse('Email 格式不對，請再檢查一次。');
   if (!body.data) refuse('沒有收到檔案，請再選一次。');
   const bytes = Utilities.base64Decode(String(body.data));
@@ -80,9 +80,15 @@ function submit(body) {
       lineId = ids[0];
     } else {
       let why = 'LINE 小幫手的名單裡找不到「' + lineName + '」';
-      if (ids.length > 1) why = 'LINE 小幫手的名單裡有不只一位「' + lineName + '」';
-      if (!email) refuse(why + '。\n請填您在小幫手登記的名字，或改填 Email。');
-      note = why + '，這次只寄 Email。';
+      let fix = '請確認名字（含姓氏）沒有打錯。還沒加 LINE 小幫手的話，請先加好友、傳一個貼圖給它，等名單更新後再送；或改填 Email。';
+      let later = '下次要用 LINE 收，請先加 LINE 小幫手好友、傳一個貼圖給它。';
+      if (ids.length > 1) {
+        why = 'LINE 小幫手的名單裡有不只一位「' + lineName + '」';
+        fix = '請改填 Email。';
+        later = '';
+      }
+      if (!email) refuse(why + '。\n' + fix);
+      note = why + '，這次只寄 Email。' + later;
     }
   }
 

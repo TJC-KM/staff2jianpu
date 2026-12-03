@@ -115,10 +115,11 @@
   <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
   <section class="scan">
     <h2>掃描的譜（試用）</h2>
-    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 Email 或 LINE 小幫手傳給您：Email 大約 1 小時內，LINE 大約 2 小時內（處理的電腦沒開時會晚一點）。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
-    <label class="field">LINE 小幫手登記的名字
+    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 Email 或 LINE 小幫手傳給您：Email 大約 1 小時內，LINE 大約 2 小時內（處理的電腦沒開時會晚一點）。如果沒收到，請洽冠勉。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+    <label class="field">名字（含姓氏）
       <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
     </label>
+    <p class="hint">用 LINE 收的話，要先加 LINE 小幫手好友，傳一個貼圖給它。</p>
     <label class="field">Email
       <input id="scan-email" type="email" autocomplete="email" inputmode="email" placeholder="可以不填">
     </label>
@@ -390,7 +391,7 @@
     if (scanBusy) { e.preventDefault(); return; }
     if (!$("scan-line").value.trim() && !$("scan-email").value.trim()) {
       e.preventDefault();
-      showAlert("請先填 LINE 小幫手登記的名字或 Email，標好才能傳給您。");
+      showAlert("請先填名字（含姓氏）或 Email，標好才能傳給您。");
     }
   });
   $("scan-pick").addEventListener("keydown", (e) => {

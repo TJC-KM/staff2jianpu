@@ -115,7 +115,7 @@
   <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
   <section class="scan">
     <h2>掃描的譜（試用）</h2>
-    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 LINE 小幫手或 Email 傳給您，通常一天內。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 Email 或 LINE 小幫手傳給您：Email 大約 1 小時內，LINE 大約 2 小時內（處理的電腦沒開時會晚一點）。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
     <label class="field">LINE 小幫手登記的名字
       <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
     </label>
@@ -378,9 +378,9 @@
     let text = "已經收到〈" + name + "〉";
     if (r.ahead > 0) text += "，前面還有 " + r.ahead + " 份";
     const ways = [];
-    if (r.ways.indexOf("LINE") >= 0) ways.push("用 LINE 小幫手傳給「" + lineName + "」");
-    if (r.ways.indexOf("Email") >= 0) ways.push("寄到 " + email);
-    text += "。\n標好會" + ways.join("，也會") + "，通常一天內。";
+    if (r.ways.indexOf("LINE") >= 0) ways.push("用 LINE 小幫手傳給「" + lineName + "」（大約 2 小時內）");
+    if (r.ways.indexOf("Email") >= 0) ways.push("寄到 " + email + "（大約 1 小時內）");
+    text += "。\n標好會" + ways.join("，也會") + "。";
     if (r.note) text += "\n（" + r.note + "）";
     return text;
   }

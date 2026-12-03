@@ -1,0 +1,682 @@
+"""掃描的譜加簡譜（試作）：用 Audiveris 認出掃描譜上的音符，把簡譜數字標在原本的掃描頁上。
+
+跟 staff2jianpu.py 分開：讀打譜軟體 PDF 的路完全不動，只借用它算簡譜、擺數字的函式。
+Audiveris 是 Java 程式，只能在電腦上跑（網頁版不行），目前是維護的人用的命令列工具。
+
+用法：
+  python scan2jianpu.py 掃描的譜.pdf                跑 Audiveris（每頁約 20 秒）再標，結果存成「原檔名-簡譜.pdf」
+  python scan2jianpu.py 掃描的譜.pdf --omr 譜.omr   已經有 Audiveris 的結果（.omr）就直接用
+  --audiveris 路徑   Audiveris.exe 在哪（也可以設環境變數 AUDIVERIS）
+  --vocal 1          每一行第幾個譜表是人聲（自動判斷錯時用，可以寫 1,2）
+  --keep-key-change  轉調前後的小節也照標（預設留白）
+
+只用 Audiveris 認出的「符頭位置和高低」，不用它算的節奏（節奏常算不起來，匯出的 MusicXML 會漏音）。
+跑完會在結果旁邊留一份「原檔名-辨識.omr」：認錯的音可以用 Audiveris 打開修正、存檔，再用 --omr 重標。
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+import xml.etree.ElementTree as ET
+
+import numpy as np
+
+from staff2jianpu import (COLORS, KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
+                          at, best_ref_octaves, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
+                          match_line_break_ties, measures, part_of)
+
+LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
+RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
+NOTICE = "掃描辨識的簡譜，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
+ALTER = {"SHARP": 1, "FLAT": -1, "NATURAL": 0, "DOUBLE_SHARP": 2, "DOUBLE_FLAT": -2}
+AUDIVERIS_PLACES = [r"C:\Program Files\Audiveris\Audiveris.exe",
+                    os.path.expanduser(r"~\AppData\Local\Programs\Audiveris\Audiveris.exe"),
+                    "/Applications/Audiveris.app/Contents/MacOS/Audiveris"]
+
+
+def find_audiveris(given):
+    for path in [given, os.environ.get("AUDIVERIS")] + AUDIVERIS_PLACES:
+        if path and os.path.isfile(path):
+            return path
+    return None
+
+
+def run_audiveris(exe, pdf, log):
+    """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
+    頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
+    .omr 的座標是照頁面比例換回原檔的，不受影響。"""
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "score.pdf")
+        doc = fitz.open(pdf)
+        if any(not 300 <= page.rect.width <= 1000 for page in doc):
+            fixed = fitz.open()
+            for i, page in enumerate(doc):
+                q = fixed.new_page(width=595, height=page.rect.height * 595 / page.rect.width)
+                q.show_pdf_page(q.rect, doc, i)
+            fixed.save(src)
+        else:
+            shutil.copyfile(pdf, src)
+        log("Audiveris 辨識中（每頁約 20 秒）…")
+        subprocess.run([exe, "-batch", "-transcribe", "-save", "-output", tmp, "--", src],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        omr = os.path.join(tmp, "score.omr")
+        if not os.path.exists(omr):
+            return None
+        with open(omr, "rb") as f:
+            return f.read()
+
+
+def bounds(el):
+    b = el.find("bounds")
+    return float(b.get("x")), float(b.get("y")), float(b.get("w")), float(b.get("h"))
+
+
+def clef_name(el):
+    shape = el.get("shape") or ""
+    if "8VB" in shape:
+        return "treble8"
+    if shape.startswith("F_CLEF"):
+        return "bass"
+    return "treble"
+
+
+class Sheet:
+    """Audiveris 一頁的結果，座標換成 PDF 的點。"""
+
+    def __init__(self, xml, page_rect):
+        self.root = ET.fromstring(xml)
+        pic = self.root.find("picture")
+        self.sx = page_rect.width / float(pic.get("width"))
+        self.sy = page_rect.height / float(pic.get("height"))
+        self.inter = {}
+        for tag in ("head", "alter", "key-alter", "clef", "stem", "rest", "slur", "time-whole", "time-pair"):
+            for el in self.root.iter(tag):
+                if el.get("id") and el.find("bounds") is not None:
+                    self.inter[el.get("id")] = (tag, el)
+        self.rel = []  # (關聯種類, 來源 id, 目標 id, 元素)
+        for r in self.root.iter("relation"):
+            kind = r[0] if len(r) else None
+            if kind is not None:
+                self.rel.append((kind.tag, r.get("source"), r.get("target"), kind))
+
+    def of(self, tag, staff_id):
+        return [el for t, el in self.inter.values() if t == tag and el.get("staff") == staff_id]
+
+    def measures(self, system):
+        """這一行的小節 [(左, 右)]（PDF 點）。Audiveris 會把行尾的小空段（提醒調號、小節線後面）也算一格，
+        整行所有譜表在那一格都沒有音符、休止符的不算小節。"""
+        ids = {s.get("id") for s in system.iter("staff") if s.find("lines") is not None}
+        xs = [bounds(el)[0] + bounds(el)[2] / 2 for t, el in self.inter.values()
+              if t in ("head", "rest") and el.get("staff") in ids]
+        out = []
+        for s in system.findall("stack"):
+            left, right = float(s.get("left")), float(s.get("right"))
+            if any(left <= x < right for x in xs):
+                out.append((left * self.sx, right * self.sx))
+        return out
+
+
+def staff_lines(sheet, staff_el):
+    """五線最上、最下一條的高度（點）。"""
+    lines = staff_el.find("lines").findall("line")
+    ys = [sum(float(p.get("y")) for p in ln.findall("point")) / len(ln.findall("point")) for ln in lines]
+    return ys[0] * sheet.sy, ys[-1] * sheet.sy
+
+
+def staff_keys(sheet, staff_el):
+    """這條譜表的調號 [(x, 調號, 主音)]：同一群（間隔不到 3 線距）的升降記號數一數；只有還原記號 = 轉回 C 大調。"""
+    top, bottom = staff_lines(sheet, staff_el)
+    sp = (bottom - top) / 4
+    groups = []
+    for x, shape in sorted((bounds(k)[0] * sheet.sx, k.get("shape")) for k in sheet.of("key-alter", staff_el.get("id"))):
+        a = ALTER.get(shape, 0)
+        if groups and x - groups[-1][1] < 3 * sp:
+            groups[-1][1] = x
+            groups[-1][2].append(a)
+        else:
+            groups.append([x, x, [a]])
+    return [(g[0],) + key_from_cluster(g[2]) for g in groups]
+
+
+def start_key(sheet, staff_el, limit=float("inf")):
+    """行頭的調號（第一個音符、休止符之前，也在第一小節結束之前 limit 的那一群），沒有就是 C 大調。
+    回傳 (x, 調號, 主音)，x 是 None 表示沒有。"""
+    sid = staff_el.get("id")
+    xs = [bounds(el)[0] * sheet.sx for t in ("head", "rest") for el in sheet.of(t, sid)]
+    first = min(xs + [limit])
+    before = [k for k in staff_keys(sheet, staff_el) if k[0] < first]
+    return before[-1] if before else (None,) + NO_KEY[1:]
+
+
+def has_courtesy_key(sheet, staff_el):
+    """行尾最後一個音符、休止符之後還有調號（換調前印的提醒調號）。"""
+    sid = staff_el.get("id")
+    xs = [bounds(el)[0] * sheet.sx for t in ("head", "rest") for el in sheet.of(t, sid)]
+    return bool(xs) and any(k[0] > max(xs) for k in staff_keys(sheet, staff_el))
+
+
+def key_name(tonic):
+    return KEY_NAMES.get(tonic, tonic) + " 大調"
+
+
+def key_size(key):
+    """調號有幾個升降記號，降記號算負的。"""
+    return sum(key.values())
+
+
+def fits(read, key):
+    """這條譜表讀到的調號 read，是不是 key 漏認了幾個升降記號（或一模一樣）。"""
+    r, k = key_size(read), key_size(key)
+    if r == 0 or k == 0:
+        return r == k
+    return r * k > 0 and abs(r) <= abs(k)
+
+
+def line_key(sheet, staves, limit, prev_key, prev_courtesy):
+    """這一行行頭的調 (調號, 主音)，和要寫進紀錄的話（沒有就 None）。
+    Audiveris 每條譜表各自認調號，常漏認幾個升降記號、甚至整條漏掉，很少憑空多認，所以整行一起看：
+    至少兩條譜表讀到的調裡，升降記號最多的那個；讀得比它少的譜表當成漏認，也算支持它。
+    跟上一行不同時，要上一行結尾有提醒調號，或這一行至少一半的譜表支持、
+    而且升降記號比上一行多（或從升換成降），才當成轉調。"""
+    count = {}
+    for x, key, tonic in (start_key(sheet, s, limit) for s in staves):
+        if x is None:
+            continue
+        if tonic not in count:
+            count[tonic] = [0, key]
+        count[tonic][0] += 1
+    if count:
+        twice = [t for t in count if count[t][0] >= 2]
+        if not twice:
+            twice = list(count)
+        tonic = max(twice, key=lambda t: (abs(key_size(count[t][1])), count[t][0]))
+        key = count[tonic][1]
+        agree = sum(n for n, read in count.values() if fits(read, key))
+    else:
+        tonic, key, agree = NO_KEY[2], NO_KEY[1], len(staves)
+    if prev_key is None:
+        return (key, tonic), None
+    if tonic == prev_key[1] or prev_key[1] in count:
+        return prev_key, None
+    if prev_courtesy:
+        return (key, tonic), None
+    if not fits(key, prev_key[0]) and agree >= min(2, len(staves)) and agree * 2 >= len(staves):
+        return (key, tonic), (f"上一行結尾沒讀到提醒調號，但這一行有 {agree} 條譜表讀到 {key_name(tonic)}，"
+                              f"當成轉調，請核對")
+    return prev_key, (f"行頭調號認成 {key_name(tonic)}，上一行結尾沒有提醒調號，"
+                      f"照上一行的 {key_name(prev_key[1])}，請核對")
+
+
+def build_staff(sheet, staff_el, bars, sys_no, idx):
+    """把 Audiveris 的一條譜表做成 staff2jianpu 的 Staff（符頭、符桿、臨時記號、調號、譜號、休止符）。
+    bars：這一行的小節 [(左, 右)]，已換成 PDF 點。"""
+    sx, sy = sheet.sx, sheet.sy
+    top, bottom = staff_lines(sheet, staff_el)
+    sp = (bottom - top) / 4
+    sid = staff_el.get("id")
+    st = Staff(top=top, bottom=bottom, sp=sp, x0=float(staff_el.get("left")) * sx,
+               x1=float(staff_el.get("right")) * sx, sys=sys_no, idx=idx)
+    st.barlines = [left for left, _ in bars[1:]]
+    st.end_x = bars[-1][1] if bars else st.x1
+    st.clefs = sorted((bounds(c)[0] * sx, clef_name(c)) for c in sheet.of("clef", sid))
+
+    st.keys = staff_keys(sheet, staff_el)
+
+    for r in sheet.of("rest", sid):
+        x, y, w, h = bounds(r)
+        st.rests.append(((x + w / 2) * sx, (y + h / 2) * sy))
+
+    notes = {}
+    for h in sheet.of("head", sid):
+        x, y, w, hh = bounds(h)
+        pitch = float(h.get("pitch"))
+        n = Note(x0=x * sx, x1=(x + w) * sx, y=top + (pitch + 4) * sp / 2, kind=h.get("shape"))
+        n.grade = float(h.get("ctx-grade") or h.get("grade") or 1)
+        n.pitch = pitch
+        n.real_y = (y + hh / 2) * sy
+        notes[h.get("id")] = n
+    st.notes = sorted(notes.values(), key=lambda n: n.x0)
+    # 行首譜號、調號、拍號的右緣：換行連結線的後半條從這裡之後才開始
+    first = st.notes[0].x0 if st.notes else st.x1
+    st.lead = max([(bounds(el)[0] + bounds(el)[2]) * sx for t in ("clef", "key-alter", "time-whole", "time-pair")
+                   for el in sheet.of(t, sid) if bounds(el)[0] * sx < first] + [st.x0])
+    # Audiveris 記的五線位置跟掃描圖會差 1 點左右，以符頭的實際位置為準整條譜表一起移
+    if st.notes:
+        deltas = sorted(n.real_y - n.y for n in st.notes)
+        d = deltas[len(deltas) // 2]
+        st.top += d
+        st.bottom += d
+        for n in st.notes:
+            n.y += d
+
+    stems = {}
+    for kind, src, dst, _ in sheet.rel:
+        if kind == "head-stem" and src in notes and dst in sheet.inter:
+            if dst not in stems:
+                x, y, w, h = bounds(sheet.inter[dst][1])
+                stems[dst] = Stem(x=(x + w / 2) * sx, y1=y * sy, y2=(y + h) * sy)
+            stems[dst].notes.append(notes[src])
+            notes[src].stems.append(stems[dst])
+        elif kind == "alter-head" and dst in notes and src in sheet.inter:
+            notes[dst].alter_shown = ALTER.get(sheet.inter[src][1].get("shape"))
+
+    # 換行的連結線：Audiveris 只連到一個音的半條圓滑線，先記下來，算出音高再配對。
+    # 同一行裡的連結線不用 Audiveris 的（常連錯音），改用 mark_ties() 看掃描圖
+    ends = {}
+    for kind, src, dst, el in sheet.rel:
+        if kind == "slur-head" and dst in notes:
+            ends.setdefault(src, {})[el.get("side")] = notes[dst]
+    for slur_id, sides in ends.items():
+        side = "above" if sheet.inter.get(slur_id, (None, ET.Element("x")))[1].get("above") == "true" else "below"
+        left, right = sides.get("LEFT"), sides.get("RIGHT")
+        if left and not right:
+            st.end_arcs.append((side, left))
+        elif right and not left:
+            st.start_arcs.append((side, right))
+    return st
+
+
+def arc_cover(ink, st, y, x0, x1, side, span):
+    """離符頭中心 y 往 side（above／below）0.45～1.7 線距（弧線長的放寬到 2.4）、橫的 x0～x1（點）這一塊，
+    去掉五線、符槓這些長橫線之後，有幾成的直行有墨跡（弧線）。span：整條弧線大約多長。"""
+    zz, sp = ink.z, st.sp
+    reach = 1.7 + 0.7 * min(max((span / sp - 6) / 10, 0), 1)
+    lo, hi = (y + 0.45 * sp, y + reach * sp) if side == "below" else (y - reach * sp, y - 0.45 * sp)
+    r0, r1 = int(lo * zz), int(hi * zz) + 1
+    c_start, c_end = int(x0 * zz), int(x1 * zz)
+    if c_end - c_start < 2:
+        return 0.0
+    # 掃描的五線有點歪，每 4 線距一段，各用左右 6 線距的範圍找哪幾列是長橫線
+    step = max(int(4 * sp * zz), 8)
+    half = int(6 * sp * zz)
+    hits = []
+    for c0 in range(c_start, c_end, step):
+        c1 = min(c0 + step, c_end)
+        mid = (c0 + c1) // 2
+        fill = ink.a[r0 - 1:r1 + 1, max(mid - half, 0):mid + half].mean(axis=1)
+        line = fill >= 0.5
+        near = np.zeros_like(line)
+        near[1:] |= line[:-1]
+        near[:-1] |= line[1:]
+        drop = (line | (near & (fill >= 0.25)))[1:-1]
+        band = ink.a[r0:r1, c0:c1].copy()
+        band[drop] = False
+        hits.append(band.any(axis=0))
+    return float(np.concatenate(hits).mean())
+
+
+def time_groups(st):
+    """符頭照時間先後分組（同一個時間點的和弦音同一組）。差兩度的和弦兩個符頭會左右錯開，
+    符桿在同一個位置的也算同一組。"""
+    groups = []
+    for n in sorted(st.notes, key=lambda n: n.x0):
+        if groups and (n.x0 - groups[-1][0].x0 < 0.6 * st.sp or same_stem_x(n, groups[-1], st.sp)):
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+    return groups
+
+
+def same_stem_x(n, group, sp):
+    return any(abs(a.x - b.x) < 0.3 * sp for k in group for a in k.stems for b in n.stems)
+
+
+def mark_ties(st, ink):
+    """同一行裡的連結線：相鄰兩個時間點、同一個音高的兩個符頭，中間上方或下方有弧線 → 後面那個不寫數字。
+    Audiveris 認的圓滑線常連錯音、也會把一小段五線當成連結線，所以直接看掃描圖。"""
+    sp = st.sp
+    groups = time_groups(st)
+    for g1, g2 in zip(groups, groups[1:]):
+        for a in g1:
+            b = next((n for n in g2 if n.pitch == a.pitch and n.alter_shown is None), None)
+            if b is None:
+                continue
+            x0, x1 = a.x1 + 0.15 * sp, b.x0 - 0.15 * sp
+            if max(arc_cover(ink, st, a.real_y, x0, x1, side, b.x0 - a.x1) for side in ("above", "below")) >= 0.6:
+                b.tie_cont = True
+
+
+def mark_line_break_arcs(st, ink):
+    """換行的連結線 Audiveris 常漏認，看掃描圖補：行尾最後一個音到最後一條小節線之間、
+    行首（譜號、調號、拍號之後）到第一個音之間有半條弧線。兩邊都要有、同一側、同音高才算（match_line_break_ties）。"""
+    groups = time_groups(st)
+    if not groups:
+        return
+    sp = st.sp
+    have = {(side, id(n)) for side, n in st.end_arcs + st.start_arcs}
+    for a in groups[-1]:
+        x0, x1 = a.x1 + 0.15 * sp, st.end_x - 0.15 * sp
+        if x1 - x0 < sp:
+            continue
+        for side in ("above", "below"):
+            if (side, id(a)) not in have and arc_cover(ink, st, a.real_y, x0, x1, side, 2 * (x1 - x0)) >= 0.6:
+                st.end_arcs.append((side, a))
+    for b in groups[0]:
+        x0, x1 = st.lead + 0.2 * sp, b.x0 - 0.15 * sp
+        if x1 - x0 < 0.8 * sp:
+            continue
+        for side in ("above", "below"):
+            if (side, id(b)) not in have and arc_cover(ink, st, b.real_y, x0, x1, side, 2 * (x1 - x0)) >= 0.6:
+                st.start_arcs.append((side, b))
+
+
+def fix_voices(st, pairs):
+    """補 assign_voices 在掃描譜上分錯的兩種情形：
+    1. 沒有符桿的音（全音符）跟同一時間、比它高的音都分到上聲部 → 它是下聲部
+       （assign_voices 在一小節裡沒有上下兩種符桿時全部當上聲部）
+    2. 當成兩部同音的音，同一時間另一部已經有自己的音（差兩度、符頭左右錯開時會這樣）→ 只算一部"""
+    sides = {}
+    for n, side in pairs:
+        sides.setdefault(id(n), set()).add(side)
+    group_of = {id(n): g for g in time_groups(st) for n in g}
+    out = []
+    for n, side in pairs:
+        others = [k for k in group_of[id(n)] if k is not n]
+        if not n.stems and sides[id(n)] == {"up"}:
+            if any(sides.get(id(k)) == {"up"} and k.y < n.y for k in others):
+                side = "down"
+        elif sides[id(n)] == {"up", "down"}:
+            taken = {next(iter(sides[id(k)])) for k in others if len(sides.get(id(k), ())) == 1}
+            if len(taken) == 1 and side in taken:
+                continue
+        out.append((n, side))
+    return out
+
+
+def lonely_heads(st):
+    """兩部寫在同一行時，Audiveris 常漏認和弦裡的一個音：前後都是和弦、中間只夾一兩個單音的，
+    或和弦跟行頭、行尾之間只有一個單音的，回傳這些單音，圈起來請人核對。"""
+    groups = time_groups(st)
+    out = []
+    i = 0
+    while i < len(groups):
+        if len(groups[i]) >= 2:
+            i += 1
+            continue
+        j = i
+        while j < len(groups) and len(groups[j]) == 1:
+            j += 1
+        chord_before, chord_after = i > 0, j < len(groups)
+        run = j - i
+        if (chord_before and chord_after and run <= 2) or (run == 1 and (chord_before or chord_after)):
+            out += [g[0] for g in groups[i:j]]
+        i = j
+    return out
+
+
+def bar_number(seq, pi, sys_no, x):
+    return next((m[5] for m in seq if m[0] == pi and m[1] == sys_no and m[2] <= x < m[3]), "?")
+
+
+def part_staves(system):
+    """每個聲部的譜表 [[staff 元素]]（鋼琴是兩條一組）。"""
+    parts = [[s for s in part.findall("staff") if s.find("lines") is not None] for part in system.findall("part")]
+    return [p for p in parts if p]
+
+
+def piano_at_bottom(sheets):
+    """整份譜有沒有哪一行最下面是兩條一組的鋼琴（管風琴）。"""
+    return any(len(part_staves(system)[-1]) >= 2 for sheet in sheets.values()
+               for system in sheet.root.iter("system") if part_staves(system))
+
+
+def vocal_staves(system, override, piano_below):
+    """人聲譜表 [(第幾條, staff 元素)]：只有一條譜表的聲部（鋼琴是兩條一組）。override = 每一行第幾個譜表（從 1 起算）。
+    Audiveris 偶爾漏認鋼琴的大括號，兩條拆成兩個聲部：整份別的行最下面是鋼琴，這一行卻全是單條、又有 3 條以上時，
+    最下面兩條當鋼琴。回傳第二個值表示有沒有用到這條退路。"""
+    parts = part_staves(system)
+    staves = [s for p in parts for s in p]
+    if override:
+        return [(i, s) for i, s in enumerate(staves) if i + 1 in override], False
+    if piano_below and len(staves) >= 3 and all(len(p) == 1 for p in parts):
+        return list(enumerate(staves[:-2])), True
+    singles = {id(p[0]) for p in parts if len(p) == 1}
+    return [(i, s) for i, s in enumerate(staves) if id(s) in singles], False
+
+
+def page_zoom(page):
+    """頁面不是一般大小（寬 300～1000 點以外，例如 1700 點寬的大圖）時，數字、線條跟著放大的倍數。"""
+    if 300 <= page.rect.width <= 1000:
+        return 1
+    return page.rect.width / 595
+
+
+def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, blank_key_change=True,
+                  log=print, debug=False):
+    doc = fitz.open(pdf_in)
+    z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
+    pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
+    prev_key = None  # 上一行（有人聲的）結尾的 (調號, 主音)
+    prev_courtesy = False  # 上一行行尾有沒有提醒調號
+    sheets = {}
+    for pi, page in enumerate(doc):
+        name = f"sheet#{pi + 1}/sheet#{pi + 1}.xml"
+        data = z.read(name) if name in z.namelist() else b""
+        if b"<picture" in data:
+            sheets[pi] = Sheet(data, page.rect)
+        else:
+            log(f"第 {pi + 1} 頁：Audiveris 認不出樂譜，這頁沒有標")
+    piano_below = piano_at_bottom(sheets)
+    for pi, page in enumerate(doc):
+        p = {"page": page, "vocal": [], "work": [], "systems": []}
+        pages.append(p)
+        if pi not in sheets:
+            continue
+        sheet = sheets[pi]
+        ink = None
+        for sys_no, system in enumerate(sheet.root.iter("system")):
+            bars = sheet.measures(system)
+            line = []
+            chosen, no_brace = vocal_staves(system, vocal_override, piano_below)
+            if no_brace:
+                log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：沒認到鋼琴的大括號，照其他行把最下面兩條當鋼琴，請核對")
+            for role, (idx, s) in enumerate(chosen):
+                st = build_staff(sheet, s, bars, sys_no, idx)
+                if ink is None:
+                    ink = InkMap(page)
+                mark_ties(st, ink)
+                mark_line_break_arcs(st, ink)
+                st.vocal = True
+                st.role = role
+                line.append(st)
+            every = [s for part in part_staves(system) for s in part]
+            limit = bars[0][1] if bars else float("inf")
+            key, note = line_key(sheet, every, limit, prev_key, prev_courtesy)
+            if note:
+                log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：{note}")
+            for st in line:
+                first = min([n.x0 for n in st.notes] + [x for x, _ in st.rests] + [st.x1, limit])
+                head = [k for k in st.keys if k[0] < first]
+                read = head[-1][2] if head else NO_KEY[2]
+                if read == key[1]:
+                    continue
+                st.keys = [(st.x0,) + key] + [k for k in st.keys if k[0] >= first]
+                if debug:
+                    log(f"p{pi + 1} 行{sys_no + 1} 譜表{st.idx + 1} 行頭調號 {read} → 照整行 {key[1]}")
+            prev_courtesy = any(has_courtesy_key(sheet, s) for s in every)
+            if line:
+                prev_key = at(line[0].keys, line[0].x1, NO_KEY)[1:]
+            p["vocal"] += line
+            p["systems"].append((line, bars))
+            if debug:
+                for st in line:
+                    log(f"p{pi + 1} 行{sys_no + 1} 譜表{st.idx + 1} 譜號={[c for _, c in st.clefs]} "
+                        f"調號={[(round(x), t) for x, _, t in st.keys]} 小節={len(bars)} 符頭={len(st.notes)}")
+    vocal_count = sum(len(p["vocal"]) for p in pages)
+    log(f"人聲譜表：{vocal_count} 條" + ("（依 --vocal 指定）" if vocal_override else "（只有一條譜表的聲部）"))
+
+    # 第一輪：算每個音的級數
+    entries, all_info = [], {}
+    for p in pages:
+        for st in p["vocal"]:
+            pairs = fix_voices(st, assign_voices(st))
+            info = {}
+            for a, b, _ in measures(st):
+                acc = {}
+                for n in sorted((n for n in st.notes if a <= n.x0 < b), key=lambda n: n.x0):
+                    info[id(n)] = jianpu(st, n, acc)
+            for n, side in pairs:
+                if id(n) in info:
+                    entries.append((part_of(st, side), info[id(n)][3], info[id(n)][4]))
+            all_info.update(info)
+            p["work"].append((st, pairs, info))
+
+    # 換行的連結線
+    prev_line = {}
+    for p in pages:
+        for line, _ in p["systems"]:
+            if not line:
+                continue
+            cur = {st.role: st for st in line}
+            for role, st in cur.items():
+                if role in prev_line:
+                    match_line_break_ties(prev_line[role], st, all_info)
+            prev_line = cur
+
+    # 小節編號（照順序數，只有鋼琴的行也算）與轉調
+    seq = []  # (頁, 行, x0, x1, 主音, 小節號)
+    number = 1
+    for pi, p in enumerate(pages):
+        for line, bars in p["systems"]:
+            if not line:
+                number += len(bars)
+                continue
+            ref = line[0]
+            for a, b in bars:
+                xs = [n.x0 for n in ref.notes if a <= n.x0 < b] + [rx for rx, _ in ref.rests if a <= rx < b]
+                x = min(xs) if xs else (a + b) / 2  # 人聲沒有音、也沒認出休止符：取小節中間（調號在小節開頭）
+                seq.append((pi, ref.sys, a, b, at(ref.keys, x, NO_KEY)[2], number))
+                number += 1
+
+    def sung(m):
+        pi, sy, a, b = m[:4]
+        return sum(1 for st, pairs, _ in pages[pi]["work"] if st.sys == sy
+                   for n, _ in pairs if a <= n.x0 < b and not n.tie_cont)
+
+    blank = {}
+    for prev, cur in zip(seq, seq[1:]):
+        if prev[4] != cur[4]:
+            count = sung(prev) + sung(cur)
+            action = "留白" if blank_key_change else "照標"
+            rest = "（人聲都在休息，不用補）" if blank_key_change and count == 0 else ""
+            log(f"轉調：第 {cur[5]} 小節（第 {cur[0] + 1} 頁）{KEY_NAMES.get(prev[4], prev[4])} 大調 → "
+                f"{KEY_NAMES.get(cur[4], cur[4])} 大調，第 {prev[5]}、{cur[5]} 小節{action}{rest}")
+            if blank_key_change:
+                for m in (prev, cur):
+                    blank.setdefault((m[0], m[1]), []).append((m[2], m[3]))
+
+    refs = best_ref_octaves(entries)
+    first_key = seq[0][4] if seq else "C"
+    for part in "SATB":
+        if part in refs:
+            log(f"{PART_NAMES[part]}：不加點的 1 = {KEY_NAMES.get(first_key, first_key)}{refs[part]}（中央 C = C4）")
+
+    # 第二輪：畫上去，要核對的地方用橘色圈、橘色框標出來
+    total = 0
+    flags = {"low": [], "chord": [], "voice": [], "empty": []}
+    for pi, p in enumerate(pages):
+        if not p["work"]:
+            continue
+        ink = InkMap(p["page"])
+        shape = p["page"].new_shape()
+        zoom = page_zoom(p["page"])
+        for st, pairs, info in p["work"]:
+            ranges = blank.get((pi, st.sys), [])
+            rows = {"up": [], "down": []}
+            drawn = set()
+            for n, side in pairs:
+                if n.tie_cont or id(n) not in info:
+                    continue
+                if any(a <= n.x0 < b for a, b in ranges):
+                    continue
+                _, deg, rel, step, tl = info[id(n)]
+                part = part_of(st, side)
+                octv = jp_octave(step, tl, refs[part])
+                rows[side].append((n, deg, rel, octv, COLORS[part]))
+                drawn.add(id(n))
+            for side, items in rows.items():
+                draw_row(shape, ink, st, side, items, size * zoom)
+                total += len(items)
+
+            # 橘色圈：Audiveris 沒把握的音、和弦可能少讀到一個音、讀到了卻分不出是哪一部的音
+            placed = {id(n) for n, _ in pairs}
+            lonely = {id(n) for n in lonely_heads(st)}
+            for n in st.notes:
+                if id(n) in drawn and n.grade < LOW_GRADE:
+                    reason = "low"
+                elif id(n) in drawn and id(n) in lonely:
+                    reason = "chord"
+                elif id(n) not in placed and not n.tie_cont and not any(a <= n.x0 < b for a, b in ranges):
+                    reason = "voice"
+                else:
+                    continue
+                flags[reason].append((pi + 1, bar_number(seq, pi, st.sys, n.x0)))
+                shape.draw_circle((n.cx, n.real_y), st.sp * 0.95)
+                shape.finish(color=RING, width=0.7 * zoom)
+
+            # 橘色框：整個小節沒讀到音符也沒讀到休止符，多半是漏認
+            for m in seq:
+                if m[0] != pi or m[1] != st.sys:
+                    continue
+                a, b = m[2], m[3]
+                if any(a <= n.x0 < b for n in st.notes) or any(a <= x < b for x, _ in st.rests):
+                    continue
+                flags["empty"].append((pi + 1, m[5]))
+                shape.draw_rect(fitz.Rect(a + 0.4 * st.sp, st.top - 0.8 * st.sp, b - 0.4 * st.sp, st.bottom + 0.8 * st.sp))
+                shape.finish(color=RING, width=0.9 * zoom)
+        shape.commit()
+    if total:
+        zoom = page_zoom(doc[0])
+        doc[0].insert_text((36 * zoom, 22 * zoom), NOTICE, fontname="china-t", fontsize=9 * zoom,
+                           color=(0.45, 0.45, 0.45))
+    doc.save(pdf_out, garbage=3, deflate=True)
+    titles = {"low": "沒把握的音（橘色圈）",
+              "chord": "和弦可能少讀到一個音（橘色圈）",
+              "voice": "讀到了但分不出是哪一部、沒標數字的音（橘色圈）",
+              "empty": "整個小節什麼都沒讀到、可能漏了音符（橘色框）"}
+    for reason, where in flags.items():
+        if where:
+            log(f"{titles[reason]}：{len(where)} 個：" + "、".join(f"第 {b} 小節（第 {pg} 頁）" for pg, b in where))
+    log(f"完成：{total} 個數字 → {pdf_out}")
+    return dict(numbers=total, vocal=vocal_count, **{k: len(v) for k, v in flags.items()})
+
+
+def main():
+    ap = argparse.ArgumentParser(description="掃描的譜加簡譜（試作，需要 Audiveris）")
+    ap.add_argument("pdf")
+    ap.add_argument("-o", "--out")
+    ap.add_argument("--omr", help="已經有的 Audiveris 結果（.omr），有給就不再跑 Audiveris")
+    ap.add_argument("--audiveris", help="Audiveris.exe 的路徑")
+    ap.add_argument("--size", type=float, default=8.0, help="數字大小（點），預設 8")
+    ap.add_argument("--vocal", help="每一行第幾個譜表是人聲，例如 1,2（自動判斷錯時用）")
+    ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
+    ap.add_argument("--debug", action="store_true")
+    args = ap.parse_args()
+    base = args.pdf.rsplit(".", 1)[0]
+    out = args.out or base + "-簡譜.pdf"
+    if args.omr:
+        with open(args.omr, "rb") as f:
+            omr = f.read()
+    else:
+        exe = find_audiveris(args.audiveris)
+        if not exe:
+            print("找不到 Audiveris：請安裝（https://github.com/Audiveris/audiveris/releases），"
+                  "或用 --audiveris、環境變數 AUDIVERIS 指定 Audiveris.exe 的位置")
+            return 1
+        omr = run_audiveris(exe, args.pdf, print)
+        if omr is None:
+            print("Audiveris 沒有產生結果，可能這份 PDF 認不出樂譜")
+            return 1
+        with open(base + "-辨識.omr", "wb") as f:
+            f.write(omr)
+    vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
+    r = annotate_scan(args.pdf, out, omr, size=args.size, vocal_override=vocal,
+                      blank_key_change=not args.keep_key_change, debug=args.debug)
+    return 0 if r["numbers"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -7,3 +7,5 @@ __pycache__/
 *.spec
 .claude/
 gas/config.js
+# Audiveris 的辨識結果，裡面有整頁掃描圖（有著作權）
+*.omr

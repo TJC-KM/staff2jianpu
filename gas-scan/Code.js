@@ -75,7 +75,7 @@ function submit(body) {
   const blank = body.blank !== false;
   const chart = body.chart === true;
   const letters = body.letters === true; // 寫英文字 d r m（預設寫數字）
-  const color = body.color === true; // 每一部不同顏色（預設黑白）
+  const color = body.color === true; // 每一部不同顏色（預設都用藍色）
 
   let lineId = '';
   let note = '';

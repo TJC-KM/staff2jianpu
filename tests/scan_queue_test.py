@@ -99,7 +99,7 @@ def chart_rects(msg):
 
 
 def mark_style(msg):
-    """信的附件上標的字（Helvetica）：有哪些字、哪些顏色（0 = 黑色）"""
+    """信的附件上標的字（Helvetica）：有哪些字、哪些顏色（0x1F4F9E = 預設的藍色）"""
     pdf = fitz.open(stream=next(msg.iter_attachments()).get_content(), filetype="pdf")
     chars, colors = set(), set()
     for pg in pdf:
@@ -232,7 +232,7 @@ try:
     check(len(chart_rects(sent[4])[0]) == 0, "沒勾對照圖：沒有對照圖")
     digits, letters = set("1234567"), set("drmfslt")
     chars, colors = mark_style(sent[0])
-    check(chars & digits and not chars & letters and colors == {0}, f"預設：黑色數字（字={sorted(chars)} 顏色={colors}）")
+    check(chars & digits and not chars & letters and colors == {0x1F4F9E}, f"預設：藍色數字（字={sorted(chars)} 顏色={colors}）")
     chars, colors = mark_style(sent[2])
     check(chars & letters and not chars & digits and colors and 0 not in colors,
           f"選英文字、彩色：彩色英文字（字={sorted(chars)} 顏色={colors}）")

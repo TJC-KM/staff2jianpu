@@ -40,7 +40,7 @@
   .sizes { display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
   .sizes label { gap: 6px; }
   .options input { width: 24px; height: 24px; flex: none; }
-  /* 寫數字或英文字、黑白或彩色：小一點，不搶主要設定 */
+  /* 寫數字或英文字、藍色或彩色：小一點，不搶主要設定 */
   .sizes.mini { font-size: 16px; gap: 14px; }
   .options .mini label { padding: 2px 0; }
   .options .mini input { width: 20px; height: 20px; }
@@ -175,7 +175,7 @@
       <label><input type="radio" name="size" value="8" checked> 中</label>
       <label><input type="radio" name="size" value="9"> 大</label>
     </div>
-    <!-- 寫數字或英文字、黑白或彩色；桌面版 app_gui.py 也有一樣的選項，要一起改 -->
+    <!-- 寫數字或英文字、藍色或彩色；桌面版 app_gui.py 也有一樣的選項，要一起改 -->
     <div class="sizes mini" role="radiogroup" aria-label="寫數字或英文字">
       <span>寫成：</span>
       <label><input type="radio" name="letters" value="0" checked> 數字 1 2 3</label>
@@ -183,7 +183,7 @@
     </div>
     <div class="sizes mini" role="radiogroup" aria-label="顏色">
       <span>顏色：</span>
-      <label><input type="radio" name="color" value="0" checked> 黑白</label>
+      <label><input type="radio" name="color" value="0" checked> 藍色</label>
       <label><input type="radio" name="color" value="1"> 彩色（每一部不同色）</label>
     </div>
     <label><input type="checkbox" id="blank" checked> 轉調的小節和前一小節留白（自己手寫）</label>

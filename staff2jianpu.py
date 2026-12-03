@@ -167,7 +167,7 @@ COLORS = {  # 女高 紅、女低 藍、男高 綠、男低 褐
     "T": (0.00, 0.55, 0.25),
     "B": (0.62, 0.32, 0.00),
 }
-BLACK = (0, 0, 0)  # 黑白（預設）：每一部都用黑色
+BLUE = (0.12, 0.31, 0.62)  # 藍色（預設）：每一部都用這個偏深的藍（#1F4F9E）
 PART_NAMES = {"S": "女高", "A": "女低", "T": "男高", "B": "男低"}
 SOLFEGE = {1: "d", 2: "r", 3: "m", 4: "f", 5: "s", 6: "l", 7: "t"}  # 寫英文字時，1～7 換成唱名的第一個字母
 
@@ -178,8 +178,8 @@ def mark_text(deg, letters):
 
 
 def part_color(part, colored):
-    """彩色：每一部不同顏色（COLORS）；黑白：都用黑色。"""
-    return COLORS[part] if colored else BLACK
+    """彩色：每一部不同顏色（COLORS）；藍色：都用同一個藍（BLUE）。"""
+    return COLORS[part] if colored else BLUE
 
 
 @dataclass
@@ -1269,7 +1269,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
     """主功能：讀 pdf_in、標上簡譜、存到 pdf_out。回傳摘要（給網頁或視窗程式顯示用）。
     檔案有問題（不是 PDF、壞掉、有密碼）時不存檔，原因放在回傳的 problem。
 
-    letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設黑白）。
+    letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設都用藍色）。
 
     chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（回傳的 chart 是有沒有放上去）。
     log(文字)：一行訊息；progress(0～1, 文字)：進度（網頁、視窗程式顯示用，可省略）。"""
@@ -1477,7 +1477,7 @@ def main():
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
     ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
     ap.add_argument("--letters", action="store_true", help="寫英文字 d r m f s l t（預設寫數字）")
-    ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設黑白）")
+    ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設都用藍色）")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None

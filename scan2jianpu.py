@@ -526,7 +526,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                   log=print, debug=False, pdf_clean=None, chart=None, letters=False, colored=False):
     """標簡譜存到 pdf_out（要核對的地方有橘色圈、橘色框）；有給 pdf_clean 就另存一份沒有橘色記號的。
     chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（兩份都放；回傳的 chart 是有沒有放上去）
-    letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設黑白）"""
+    letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設都用藍色）"""
     doc = fitz.open(pdf_in)
     z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
@@ -745,7 +745,7 @@ def main():
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
     ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
     ap.add_argument("--letters", action="store_true", help="寫英文字 d r m f s l t（預設寫數字）")
-    ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設黑白）")
+    ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設都用藍色）")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     base = args.pdf.rsplit(".", 1)[0]

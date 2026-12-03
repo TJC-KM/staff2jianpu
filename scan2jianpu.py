@@ -62,8 +62,11 @@ def run_audiveris(exe, pdf, log, timeout=None):
         else:
             shutil.copyfile(pdf, src)
         log("Audiveris 辨識中（每頁約 20 秒）…")
+        # Audiveris.exe 是主控台程式：排程用 pythonw 跑時沒有主控台，不加這個會跳出黑色視窗
+        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         subprocess.run([exe, "-batch", "-transcribe", "-save", "-output", tmp, "--", src],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout,
+                       creationflags=no_window)
         omr = os.path.join(tmp, "score.omr")
         if not os.path.exists(omr):
             return None

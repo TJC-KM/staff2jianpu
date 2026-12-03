@@ -119,6 +119,14 @@
   #scan-state { min-height: 1.6em; margin: 14px 0 0; white-space: pre-line; }
   #scan-state.ok { color: var(--green); font-weight: bold; }
   #scan-state.bad { color: var(--red); }
+  /* 電腦版下載：手機、平板不顯示 */
+  .tip.blue { background: #eef4ff; }
+  .desktop { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); }
+  .desktop .dl { display: grid; gap: 10px; margin: 12px 0 0; }
+  .desktop details { margin-top: 12px; font-size: 17px; color: var(--text); }
+  .desktop summary { color: var(--blue); cursor: pointer; }
+  .desktop ol { margin: 4px 0 10px; padding-left: 1.4em; }
+  .desktop .os { font-weight: bold; margin: 10px 0 0; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -192,6 +200,7 @@
   <section class="scan" id="scan-box" aria-label="掃描或拍照的 PDF" hidden>
     <p class="scan-intro">掃描或拍照的譜要先用電腦辨識音符。送出後，標好簡譜再用 LINE 小幫手或 Email 傳給您。</p>
     <p class="tip">⚠️ 電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+    <p class="tip blue" id="scan-desktop" hidden>💻 用電腦的話，也可以<a href="#desktop">下載電腦版</a>，在自己電腦上辨識，標完馬上存好，不用等。</p>
 
     <p class="step">① 標好後要怎麼傳給您？</p>
     <div class="ways" role="radiogroup" aria-label="標好後要怎麼傳給您">
@@ -235,6 +244,32 @@
     </label>
     <div id="scan-state"></div>
     <p class="hint">送出的譜、名字和 Email 會存在教會的雲端硬碟，只用來把標好的譜傳給您。</p>
+  </section>
+
+  <!-- 電腦版（桌面版）下載：連到 GitHub Releases 的最新版；手機、平板裝不了，不顯示 -->
+  <section class="desktop" id="desktop" aria-label="電腦版下載" hidden>
+    <p class="step">電腦版：掃描的譜也不用等</p>
+    <p class="scan-intro">下載到電腦上，打譜軟體匯出的 PDF 一樣幾秒就好；掃描或拍照的譜也能在自己電腦上辨識，標完馬上存好，不用等 LINE、Email 傳回來。</p>
+    <div class="dl" id="dl">
+      <a class="big-btn" id="dl-win" href="https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Windows.zip">下載 Windows 版</a>
+      <a class="big-btn plain" id="dl-mac" href="https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Mac.zip">下載 Mac 版</a>
+    </div>
+    <p class="hint">檔案約 170 MB。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
+    <details>
+      <summary>下載後怎麼打開？</summary>
+      <p class="os">Windows</p>
+      <ol>
+        <li>在下載的 jianpu-Windows.zip 上按右鍵，選「全部解壓縮」</li>
+        <li>打開解開的「五線譜加簡譜」資料夾，點兩下「五線譜加簡譜.exe」</li>
+        <li>第一次出現「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」</li>
+      </ol>
+      <p class="os">Mac</p>
+      <ol>
+        <li>點兩下下載的 jianpu-Mac.zip 解開，再點兩下「五線譜加簡譜」</li>
+        <li>第一次出現「無法打開」：先按「完成」，到「系統設定 → 隱私權與安全性」，往下找到這個程式，按「強制打開」（有的版本叫「仍要打開」），輸入電腦密碼</li>
+      </ol>
+      <p>電腦版不會自動更新，有新版要重新下載；視窗最上面有寫版本。</p>
+    </details>
   </section>
 </main>
 
@@ -293,6 +328,20 @@
   }
 
   if (/\bLine\//i.test(navigator.userAgent)) $("line-tip").hidden = false;
+
+  // 電腦版下載：電腦才顯示（手機、平板裝不了）。用 Mac 的把 Mac 版排前面、用藍底
+  const ua = navigator.userAgent;
+  const iPadAsMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1; // iPad 的 Safari 會說自己是 Mac
+  const handheld = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || iPadAsMac;
+  if (!handheld) {
+    $("desktop").hidden = false;
+    $("scan-desktop").hidden = false;
+    if (/Macintosh|Mac OS X/.test(ua)) {
+      $("dl-win").classList.add("plain");
+      $("dl-mac").classList.remove("plain");
+      $("dl").insertBefore($("dl-mac"), $("dl-win"));
+    }
+  }
 
   // 先選譜的種類（score：打譜軟體的 PDF、scan：掃描或拍照的 PDF），下面只顯示那一個功能。
   // 選過的記在這支手機上；網址後面加 #scan 直接打開掃描的

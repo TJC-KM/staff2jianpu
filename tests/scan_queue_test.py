@@ -1,0 +1,220 @@
+"""掃描的譜排隊處理的測試：假的收件服務（gas_mock.js 跑真的 gas-scan/Code.js）＋ scan_queue.py。
+鑰匙（keyring）、寄信（smtplib）、Audiveris 都攔掉，不會連到 Google、不會寄信；Audiveris 改讀 _test 裡現成的 .omr。
+要有 node。用法：python tests/scan_queue_test.py（約 1 分鐘）"""
+import base64
+import email
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+scratch = tempfile.mkdtemp(prefix="scan_queue_test_")
+sys.path.insert(0, repo)
+os.environ["LOCALAPPDATA"] = os.path.join(scratch, "appdata")  # 紀錄檔寫到暫存資料夾
+
+import keyring  # noqa: E402
+import smtplib  # noqa: E402
+
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    PORT = _s.getsockname()[1]
+URL = f"http://127.0.0.1:{PORT}/"
+store = {}
+keyring.get_password = lambda svc, name: store.get(name)
+keyring.set_password = lambda svc, name, value: store.__setitem__(name, value)
+sent = []
+
+
+class FakeSMTP:
+    def __init__(self, host, port, timeout=None):
+        self.host = host
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def starttls(self):
+        pass
+
+    def login(self, user, pw):
+        assert user == "sender@example.com" and pw == "apppass", "登入資料不對"
+
+    def send_message(self, msg):
+        sent.append(msg)
+
+
+smtplib.SMTP = FakeSMTP
+
+import scan_queue  # noqa: E402
+
+scan_queue.find_audiveris = lambda given: "Audiveris.exe"
+
+dump_dir = os.path.join(scratch, "mockdump")
+os.makedirs(dump_dir, exist_ok=True)
+mock = subprocess.Popen(["node", os.path.join(repo, "tests", "gas_mock.js"), os.path.join(repo, "gas-scan", "Code.js"), str(PORT), dump_dir])
+time.sleep(1.5)
+fails = []
+
+
+def check(cond, what):
+    print(("  OK  " if cond else "  XX  ") + what)
+    if not cond:
+        fails.append(what)
+
+
+def post(body):
+    try:
+        return scan_queue.post(URL, body)
+    except scan_queue.ServiceError as e:
+        return {"ok": False, "error": str(e)}
+
+
+def submit(path, **kw):
+    with open(path, "rb") as f:
+        data = base64.b64encode(f.read()).decode()
+    body = dict(action="submit", name=os.path.basename(path), data=data, size=8, blank=True)
+    body.update(kw)
+    return post(body)
+
+
+def state():
+    urllib.request.urlopen(URL + "dump").read()
+    with open(os.path.join(dump_dir, "state.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+try:
+    T = os.path.join(repo, "_test")
+    good = os.path.join(T, "傳救恩到遙遠之地.pdf")
+    good2 = os.path.join(T, "攜手同行.pdf")
+    vector = os.path.join(T, "測試-感謝譜.pdf")
+    print("設定")
+    r = post({"action": "next", "key": "x" * 40})
+    check(not r["ok"] and "鑰匙" in r["error"], "沒設定鑰匙時不能領工作：" + r["error"])
+    key = "k" * 43
+    r = post({"action": "setup", "key": key, "JOB_SHEET_ID": "job1", "PARENT_FOLDER_ID": "fold1", "LINE_SHEET_ID": "line1"})
+    check(r["ok"] and r["folder"] == "加工回覆區", f"第一次設定收下鑰匙、建好加工回覆區：{r}")
+    r = post({"action": "setup", "key": "y" * 43})
+    check(not r["ok"], "已經有鑰匙，別的鑰匙不能再設定")
+    store.update(url=URL, key=key, smtp_user="sender@example.com", smtp_pass="apppass")
+
+    print("網頁送件")
+    r = submit(good, email="A@Example.com ", lineName="王 小明")
+    check(r["ok"] and r["ways"] == ["Email", "LINE"] and r["ahead"] == 0, f"Email＋LINE：{r}")
+    r = submit(good, lineName="李大同")
+    check(not r["ok"] and "不只一位" in r["error"], f"同名兩位、沒填 Email 不收：{r}")
+    r = submit(good2, lineName="陳不在", email="b@example.com", size=9, blank=False)
+    check(r["ok"] and r["ways"] == ["Email"] and "找不到" in r["note"] and r["ahead"] == 1, f"名字找不到但有 Email：{r}")
+    r = submit(good, lineName="-")
+    check(not r["ok"] and "找不到" in r["error"], f"名字是 - 不收：{r}")
+    r = submit(os.path.join(repo, "og.png"), email="c@example.com")
+    check(not r["ok"] and "PDF" in r["error"], f"不是 PDF 不收：{r}")
+    r = submit(good)
+    check(not r["ok"] and "Email" in r["error"], f"兩個都沒填不收：{r}")
+    r = submit(good, email="bad@mail")
+    check(not r["ok"] and "格式" in r["error"], f"Email 格式不對不收：{r}")
+    r = submit(vector, lineName="mary chen")
+    check(r["ok"] and r["ways"] == ["LINE"], f"英文名不分大小寫：{r}")
+    r = submit(good, email="=cmd@x.com")
+    check(r["ok"], "開頭是 = 的 Email 照收（存成文字）")
+    for i in range(2):
+        submit(vector, email="a@example.com")
+    r = submit(vector, email="a@example.com")
+    check(not r["ok"] and "一天最多" in r["error"], f"同一人一天第 4 份不收：{r}")
+    s = state()
+    head = s["job"][0]
+    rows = [dict(zip(head, row)) for row in s["job"][1:]]
+    check(len(rows) == 6, f"派工記錄 6 筆（實際 {len(rows)}）")
+    check(rows[0]["Email"] == "a@example.com" and rows[0]["LINE 姓名"] == "王小明" and rows[0]["LINE 編號"] == "Uaaa", "第 1 筆欄位")
+    check(rows[1]["設定"] == "數字 9 點、轉調前後照標" and rows[1]["LINE 編號"] == "", "第 2 筆設定、沒有 LINE 編號")
+    check(all(r["狀態"] == "待處理" for r in rows), "都是待處理")
+    check(s["tz"]["JOB"] == "Asia/Taipei", "派工記錄的時區改成台北")
+    t = head.index("收件時間") + 1
+    check(all(s["formats"].get(f"{r},{t}") == "yyyy/MM/dd HH:mm" for r in range(2, 8)), "收件時間顯示到分鐘")
+
+    print("電腦處理（Audiveris 用 _test 裡現成的 .omr）")
+    omrs = {os.path.getsize(good): os.path.join(T, "傳救恩到遙遠之地-辨識.omr"),
+            os.path.getsize(good2): os.path.join(T, "攜手同行-辨識.omr")}
+
+    def fake_audiveris(exe, src, log, timeout=None):
+        assert timeout and timeout > 120
+        p = omrs.get(os.path.getsize(src))
+        if not p:
+            return None
+        with open(p, "rb") as f:
+            return f.read()
+
+    scan_queue.run_audiveris = fake_audiveris
+
+    class A:
+        max = 10
+        audiveris = None
+
+    rc = scan_queue.cmd_run(A())
+    check(rc == 0, "run 結束碼 0")
+    s = state()
+    rows = [dict(zip(head, row)) for row in s["job"][1:]]
+    for r in rows:
+        print(f"    #{r['編號']} {r['原檔名']} {r['狀態']} 次數={r['處理次數']} Email回覆={r['Email 回覆']!r} LINE回覆={r['LINE 回覆']!r}")
+        print("       摘要：" + str(r["結果摘要"]).replace("\n", " | ")[:200])
+    check([r["狀態"] for r in rows] == ["完成", "完成", "失敗", "完成", "失敗", "失敗"], "狀態：完成、完成、失敗、完成、失敗、失敗")
+    check(rows[0]["LINE 回覆"].startswith("已排入小幫手") and rows[0]["Email 回覆"].startswith("已寄出"), "第 1 筆 LINE、Email 都回覆了")
+    check(rows[1]["LINE 回覆"] == "" and rows[1]["Email 回覆"].startswith("已寄出"), "第 2 筆只寄 Email")
+    check(rows[2]["LINE 回覆"].startswith("已排入") and rows[2]["Email 回覆"] == "", "第 3 筆（失敗）只發 LINE")
+    sched = s["schedule"][1:]
+    check(len(sched) == 2 and all(x[1] in ("Uaaa", "Ueee") and x[2] == "text" and x[6] == "pending" and len(x) == 8 for x in sched), "小幫手排程 2 列，格式對")
+    for x in sched:
+        print("    LINE → " + x[1] + "：" + x[3].replace("\n", " | "))
+    outs = [f for f in s["files"].values() if f["name"].endswith("-簡譜.pdf")]
+    check(len(outs) == 3 and all(f["sharing"] == "ANYONE_WITH_LINK/VIEW" and f["folder"] == "加工回覆區" for f in outs), "標好的 3 份存在加工回覆區、開了連結")
+    check(len(sent) == 5, f"寄了 5 封信（實際 {len(sent)}）")
+    for m in sent:
+        atts = [p.get_filename() for p in m.iter_attachments()]
+        print(f"    信 → {m['To']}：{m['Subject']}  附件={atts}")
+    m = sent[0]
+    body = m.get_body(("plain",)).get_content()
+    print("    ---- 第 1 封內文 ----\n" + "\n".join("    " + t for t in body.splitlines()))
+    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-簡譜.pdf"], "附件檔名")
+    raw = sent[0].as_bytes()
+    check(email.message_from_bytes(raw)["From"] is not None, "寄件人有寫")
+    with open(os.path.join(dump_dir, "mail1.eml"), "wb") as f:
+        f.write(raw)
+
+    print("同一份重複回報完成，不會多存一份")
+    r = post({"action": "done", "key": key, "no": 1, "data": "JVBERg==", "summary": "x"})
+    check(r["ok"] and r.get("again"), f"第二次 done 回原本的連結：{r}")
+
+    print("卡在處理中")
+    submit(good, email="d@example.com")
+    r = post({"action": "next", "key": key})
+    no = r["job"]["no"]
+    check(r["job"]["tries"] == 1, "第一次領")
+    r = post({"action": "next", "key": key})
+    check(r["job"] is None, "處理中的不會馬上再給")
+    urllib.request.urlopen(URL + "age").read()
+    r = post({"action": "next", "key": key})
+    check(r["job"] and r["job"]["no"] == no and r["job"]["tries"] == 2, "超過 3 小時再給一次（第 2 次）")
+    urllib.request.urlopen(URL + "age").read()
+    sent.clear()
+    scan_queue.cmd_run(A())
+    s = state()
+    rows = [dict(zip(head, row)) for row in s["job"][1:]]
+    last = rows[-1]
+    check(last["狀態"] == "失敗" and "好幾次" in last["結果摘要"] and len(sent) == 1, f"第 3 次就放棄、寄失敗通知：{last['狀態']} {last['結果摘要']}")
+    print("    失敗信：" + sent[0].get_body(("plain",)).get_content().replace("\n", " | "))
+finally:
+    mock.terminate()
+    time.sleep(0.5)
+    shutil.rmtree(scratch, ignore_errors=True)  # 裡面有標好的測試譜（有著作權）
+
+print()
+print("全部通過" if not fails else f"有 {len(fails)} 項沒過：{fails}")
+sys.exit(1 if fails else 0)

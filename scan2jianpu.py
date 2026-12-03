@@ -44,10 +44,11 @@ def find_audiveris(given):
     return None
 
 
-def run_audiveris(exe, pdf, log):
+def run_audiveris(exe, pdf, log, timeout=None):
     """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
     頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
-    .omr 的座標是照頁面比例換回原檔的，不受影響。"""
+    .omr 的座標是照頁面比例換回原檔的，不受影響。
+    timeout（秒）：超過就停掉 Audiveris，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）"""
     with tempfile.TemporaryDirectory() as tmp:
         src = os.path.join(tmp, "score.pdf")
         doc = fitz.open(pdf)
@@ -61,7 +62,7 @@ def run_audiveris(exe, pdf, log):
             shutil.copyfile(pdf, src)
         log("Audiveris 辨識中（每頁約 20 秒）…")
         subprocess.run([exe, "-batch", "-transcribe", "-save", "-output", tmp, "--", src],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout)
         omr = os.path.join(tmp, "score.omr")
         if not os.path.exists(omr):
             return None

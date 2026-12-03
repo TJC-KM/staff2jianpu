@@ -11,6 +11,9 @@
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
 | 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.0） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
+| 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
+| 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
+| 處理掃描譜的電腦 | 負責人的筆電，工作排程器「Staff2Jianpu_ScanQueue」 |
 
 | 項目 | 怎麼做 | 沒做／做錯會怎樣 |
 |---|---|---|
@@ -48,6 +51,56 @@
 - 看有沒有存成功：Apps Script 編輯器左邊「執行項目」；瀏覽器開發人員工具的 Console 會印「存一份到雲端」
 - 這個網址是公開的，誰都可以送檔案過來；只擋了「不是 PDF」和「太大」。被亂送的話，先刪掉部署（`clasp undeploy`），網頁版照常能用
 - 雲端上每個檔的「說明」欄有存檔時間和指紋（sha256），可以用來對照是哪一次送的
+
+## 掃描的譜排隊處理（網頁送件、電腦處理） [維護]
+
+網頁最下面的「掃描的譜（試用）」：使用者送出掃描的 PDF，填 LINE 小幫手登記的名字或 Email，負責人的筆電定時處理、回覆。
+2026-12-03 負責人決定：不架伺服器、不走 IIS，「用我這台電腦處裡，但不走IIS，用每六小時排程執行」，同一天註冊排程時改成每 1 小時；回覆 Email、LINE「兩個都要」；每一份記在一份 Google 試算表，不把資訊塞在檔名。
+
+1. 網頁把 PDF 送到**掃描收件服務**（`gas-scan/Code.js`），原檔存到「02.詩譜/加工回覆區」，派工記錄加一列「待處理」。填了 LINE 名字的，當場到小幫手的 Users 分頁找人，找不到就告訴使用者
+2. 筆電的工作排程器每小時跑 `scan_queue.py run`：帶鑰匙向收件服務領最早的一份，用 Audiveris 辨識、`scan2jianpu.py` 標簡譜
+3. 標好的譜傳回收件服務，存到「加工回覆區」、開「知道連結的人可檢視」，派工記錄改成「完成」。要 LINE 回覆的，在小幫手試算表的 Schedule 分頁加一列文字訊息（狀態 pending、人名欄留空），小幫手 30 分鐘內發出下載連結。小幫手的程式不用改
+4. 要 Email 回覆的，筆電用 Gmail 寄出，附上標好的譜（18 MB 以上只給連結），結果記到「Email 回覆」
+5. 標不出來（Audiveris 認不出、沒讀到人聲、出錯）記「失敗」，一樣用 LINE、Email 通知
+
+| 項目 | 內容 | 沒設定／做錯會怎樣 |
+|---|---|---|
+| 收件服務 | 部署成網頁應用程式（執行身分「我」、存取權「所有人」），網址寫在 `index.html` 的 `SCAN_URL` | 換了新部署沒改 `SCAN_URL` → 網頁送出時顯示「送出失敗」 |
+| 授權 🔧 | 第一次部署後，擁有者在 Apps Script 編輯器上方選 `authorize`、按「執行」，再按「允許」 | 沒授權 → 網頁送出失敗、電腦領不到工作（`check` 會說「回的不是預期的格式」） |
+| 指令碼屬性 | `KEY`（電腦的鑰匙）、`JOB_SHEET_ID`（派工記錄）、`PARENT_FOLDER_ID`（「02.詩譜」）、`LINE_SHEET_ID`（小幫手試算表）。由 `scan_queue.py setup-service` 寫進去，不用手動填；不寫在程式裡，因為 repo 是公開的 | 缺哪一個，網頁送出失敗，收件服務的錯誤訊息寫「指令碼屬性還沒設定 …」 |
+| 派工記錄 | 試算表的第一個分頁，一份譜一列：編號、收件時間、原檔名、原檔、回覆方式、Email、LINE 姓名、LINE 編號、設定、狀態（待處理／處理中／完成／失敗）、開始處理、處理次數、處理完成時間、標好的譜、結果摘要、Email 回覆、LINE 回覆、備註。標題列沒有的話程式會自己補 | 欄位可以調順序、可以加別的欄。🚨 改了標題的字 → 程式找不到那一欄，會在最後面補一欄新的，舊的那欄**靜默**不再更新。🚨 這份試算表「知道連結的人可檢視」（跟著共用雲端硬碟），裡面有 Email 和姓名，連結不要外流 |
+| 加工回覆區 | 「02.詩譜」底下的資料夾，原檔和標好的譜（「原檔名-簡譜.pdf」）都放這裡，沒有會自己建 | 擁有者被移出共用雲端硬碟 → 送出失敗 |
+| LINE 回覆 | 小幫手試算表：Users 分頁 A 欄 userId、B 欄名稱（完全相同才算，不分大小寫、空白不算；同名兩位以上不收），寫進 Schedule 分頁前 8 欄 | 🚨 小幫手的 Schedule 欄位順序改了 → 寫進去的列格式不對，**靜默**發不出去。小幫手的排程停了 → 那一列一直是 pending。使用者封鎖了小幫手 → 收不到 |
+| Audiveris 🔧 | 處理的電腦要裝 Audiveris（見下面「掃描的譜（試作中）→ 準備」）。2026-12-03 筆電上是解開在 `Downloads\audiveris-5.11.0`、沒有安裝。排程腳本會依序找環境變數 `AUDIVERIS`、預設安裝位置、下載資料夾裡的 `audiveris-*`，也可以用 `-Audiveris` 指定；手動跑 `scan_queue.py run`、`check` 時加 `--audiveris <路徑>` | 找不到 → 紀錄檔寫「找不到 Audiveris，這次不領工作」，譜一直「待處理」，使用者那邊**靜默**等不到 |
+| Python 套件 | repo 的 `.venv`，另外要 `pip install keyring`（只有這台電腦要，不放進 `requirements.txt`，那是桌面版打包用的） | `scan_queue.py` 打不開 |
+| 排程 🔧 | 工作排程器「Staff2Jianpu_ScanQueue」，用 `tools/setup_scan_task.ps1` 註冊：預設每 1 小時（`-Hours 6` 改成每 6 小時，`-Remove` 拿掉），錯過的開機後補跑，要登入這個 Windows 帳號才會跑。Audiveris 的位置寫在排程的參數裡，Audiveris 搬家、換版本要重跑一次腳本 | 沒註冊或被停用 → 沒人處理，譜一直「待處理」（**靜默**） |
+| 寄信帳號 🔧 | 負責人的個人 Gmail，跟電池監控專案（BatteryMonitor）同一個帳號、同一組應用程式密碼（2026-12-03 負責人決定）。收件人看得到這個 Gmail 地址，回信會回到負責人的信箱。用 `scan_queue.py setup-mail --from-json <電池專案的 email_config.json>` 匯入；要換別的帳號：帳號開兩步驟驗證，到 Google 帳戶「安全性 → 應用程式密碼」產生一組，跑 `setup-mail` 手動輸入。兩種都會先試登入才存 | 沒設定 → 「Email 回覆」寫「寄信失敗…」，LINE 照常。🚨 在 Google 帳戶撤銷這組應用程式密碼 → 這裡和電池專案**一起**寄不出去 |
+| 鑰匙、密碼存哪 | 這台電腦的 Windows 認證管理員，名稱 `staff2jianpu-scan`（url、key、smtp_user、smtp_pass），不寫進任何檔案 | 換電腦要重新設定（見下面） |
+| 上限 | 每人每天 3 份、全部每天 20 份、一份 20 MB（`gas-scan/Code.js` 最上面的常數）；一次排程最多處理 10 份（`--max`） | 超過的當場告訴使用者，不收 |
+| 卡住 | 「處理中」超過 3 小時沒回報（處理到一半關機），下次重新給；第 3 次領到就當失敗、通知使用者。Audiveris 超過「2 分鐘＋每頁 1 分鐘」就停掉、當失敗 | — |
+
+### 第一次設定 🔧
+
+在 repo 資料夾開 PowerShell：
+
+1. 授權：`cd gas-scan`、`clasp open-script` 打開編輯器，上方選 `authorize` → 執行 → 允許
+2. 設定收件服務（產生鑰匙、寫進指令碼屬性；第一次設定時收件服務直接收下這把鑰匙）：
+   `.venv\Scripts\python -X utf8 scan_queue.py setup-service --url <網頁應用程式網址> --job-sheet <派工記錄網址> --folder <「02.詩譜」網址> --line-sheet <小幫手試算表網址>`
+3. 寄信帳號：`.venv\Scripts\python -X utf8 scan_queue.py setup-mail --from-json <電池專案的 email_config.json> --test`（從電池專案的設定檔匯入，會寄一封測試信給自己；不加 `--from-json` 就手動輸入帳號和應用程式密碼）
+4. 檢查：`.venv\Scripts\python -X utf8 scan_queue.py check --audiveris <Audiveris.exe 的路徑>`，Audiveris、收件服務、寄信帳號都要正常
+5. 排程：`powershell -ExecutionPolicy Bypass -File tools\setup_scan_task.ps1`
+
+### 平常
+
+- 看處理到哪：派工記錄試算表；電腦上的紀錄檔 `%LOCALAPPDATA%\Staff2Jianpu\scan_queue.log`
+- 不等排程馬上處理：`Start-ScheduledTask -TaskName Staff2Jianpu_ScanQueue`，或直接跑 `.venv\Scripts\python -X utf8 scan_queue.py run --audiveris <路徑>`（Audiveris 有安裝在預設位置就不用加）
+- 重做一份：那一列的「狀態」改回「待處理」、「處理次數」清空，下次排程就會再做（會再傳一次 LINE、Email）
+- 「Email 回覆」寫寄信失敗、或「完成」了卻是空白（傳回標好的譜時斷線）：從「標好的譜」的連結下載，手動寄給使用者
+- 換電腦：新電腦照「第一次設定」做。第 2 步會說「鑰匙不對」（收件服務還記著舊電腦的鑰匙）：到 Apps Script 編輯器「專案設定 → 指令碼屬性」刪掉 `KEY`，再跑一次
+- 換鑰匙：`setup-service --url <網址> --new-key`
+- 被亂送、要暫停：刪掉部署（`clasp undeploy`，網頁會顯示送出失敗），或 `tools\setup_scan_task.ps1 -Remove` 停掉排程（還是收得到，只是不處理）
+- 改收件服務的程式：在 `gas-scan/` 裡 `clasp push`，再 `clasp redeploy <部署 ID> --description "說明"`（網址不變；部署 ID 用 `clasp deployments` 查）。設定都在指令碼屬性，`gas-scan/` 沒有 `config.js`，換電腦 `clasp push` 不會蓋掉設定
+- LINE 回覆用的是小幫手的官方帳號推播，算在免費訊息則數裡；Gmail 一天約可寄 500 封
 
 ## 升降記號對照圖 [維護]
 
@@ -92,8 +145,8 @@
 `scan2jianpu.py`：掃描、拍照的譜沒有音符資料，先用 **Audiveris**（免費的樂譜辨識程式）認出每個符頭的位置和高低，再用 `staff2jianpu.py` 的算法算簡譜，數字直接標在**原本的掃描頁**上，跟詩班手上那份一模一樣。
 
 - 另一支程式，不改 `staff2jianpu.py`，只借用它算簡譜、分聲部、擺數字的函式。🚨 所以改了 `staff2jianpu.py` 裡這些函式（`assign_voices`、`jianpu`、`draw_row`、`match_line_break_ties`…），這支也會跟著變
-- 網頁上還沒有按鈕：Audiveris 是 Java 程式，瀏覽器跑不了，要另外架伺服器。照負責人的決定，之後是**另外做一個按鈕**，不塞進原本的「選擇 PDF 檔」
-- **先不架伺服器**（2026-12-03 負責人決定）：網頁版選了 PDF 本來就會存一份到「02.詩譜」，掃描的譜由維護的人在自己電腦上跑這支程式，標好再交給詩班。實際用一陣子、看詩班的反應再決定要不要架
+- Audiveris 是 Java 程式，瀏覽器跑不了。網頁上**另外做一個按鈕**「掃描的譜（試用）」（照負責人的決定，不塞進原本的「選擇 PDF 檔」），送出後由負責人的筆電排程處理，見上面「掃描的譜排隊處理」
+- **先不架伺服器**（2026-12-03 負責人決定）：網頁版選了 PDF 本來就會存一份到「02.詩譜」，掃描的譜由維護的人在自己電腦上跑這支程式，標好再交給詩班。實際用一陣子、看詩班的反應再決定要不要架。同一天改成網頁收件、筆電每小時排程處理（還是不架伺服器）
   - 那時想過的方案（費用是粗估，沒在伺服器上測過）：Cloudflare Containers（Workers 付費方案每月 5 美元，內含額度約夠每月 50 份 10 頁的譜；教會其他 Worker 也在 Cloudflare，傾向用這個）、Google Cloud Run（免費額度夠用，但要綁信用卡）、Hugging Face Spaces（免費，但 48 小時沒人用會睡著）、一台一直開著的電腦
   - 那時在筆電（8 執行緒）實測：5 頁約 110 秒，記憶體最多約 1 GB
 - 另一個做法（Audiveris 匯出 MusicXML → 開進 MuseScore 人工修正 → 匯出 PDF → 用現在的網頁標）也列在待辦，還沒試
@@ -210,6 +263,10 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 | `tests/regress.py`、`tests/expected.json` | 回歸測試：改程式後重標全部測試譜，跟上次認可的結果比（見「改程式之後怎麼確認」） |
 | `tests/compare.py` | 逐個數字比對兩份結果，只改擺放位置時用 `--values` |
 | `scan2jianpu.py` | 掃描的譜加簡譜（試作中，見「掃描的譜（試作中）」）。借用 `staff2jianpu.py` 的函式，不改它 |
+| `scan_queue.py` | 掃描的譜排隊處理的電腦端：領工作、跑 Audiveris、標簡譜、寄信、回報（見「掃描的譜排隊處理」） |
+| `gas-scan/` | 掃描收件服務（Google Apps Script）。設定在指令碼屬性，沒有 `config.js` |
+| `tools/setup_scan_task.ps1` | 註冊掃描排隊處理的工作排程 |
+| `tests/scan_queue_test.py`、`tests/gas_mock.js` | 掃描排隊處理的測試：本機假的收件服務跑真的 `gas-scan/Code.js` |
 
 ## 怎麼讀譜（原理） [程式]
 
@@ -263,6 +320,8 @@ python tests/compare.py --values _test/測試-感謝譜.pdf _test/標準結果/�
 ```
 
 - 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
+- 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
+- 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版）、1.28.0、2.2（桌面版）。
 

@@ -57,6 +57,17 @@
   }
   dialog::backdrop { background: rgba(0, 0, 0, .45); }
   #alert-text { margin: 0 0 18px; white-space: pre-line; }
+  .scan { margin-top: 36px; padding-top: 20px; border-top: 2px solid var(--line); }
+  .scan h2 { font-size: 24px; margin: 0 0 8px; }
+  .field { display: block; margin: 12px 0 0; }
+  .field input {
+    display: block; width: 100%; margin-top: 4px; padding: 10px 12px;
+    font: inherit; font-size: 20px; border: 1px solid #bbb; border-radius: 10px;
+  }
+  .hint { color: var(--muted); font-size: 15px; margin: 8px 0 14px; }
+  #scan-state { min-height: 1.6em; margin: 14px 0 0; white-space: pre-line; }
+  #scan-state.ok { color: var(--green); font-weight: bold; }
+  #scan-state.bad { color: var(--red); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -100,6 +111,25 @@
 
   <p class="note">簡譜數字只能標在打譜軟體直接匯出的 PDF 上；掃描或拍照的譜沒辦法標數字，但可以加升降記號對照圖。<br>
   目前已測試大譜可成功加簡譜</p>
+
+  <!-- 掃描的譜：跟上面的「選擇 PDF 檔」完全分開，送到另一個收件服務排隊（負責人決定新功能另做按鈕） -->
+  <section class="scan">
+    <h2>掃描的譜（試用）</h2>
+    <p>掃描成 PDF 的譜，可以傳給我們用電腦辨識、標好簡譜，再用 LINE 小幫手或 Email 傳給您，通常一天內。電腦辨識可能有錯，拿到後請對照五線譜確認。</p>
+    <label class="field">LINE 小幫手登記的名字
+      <input id="scan-line" autocomplete="name" placeholder="例如：王小明">
+    </label>
+    <label class="field">Email
+      <input id="scan-email" type="email" autocomplete="email" inputmode="email" placeholder="可以不填">
+    </label>
+    <p class="hint">名字和 Email 至少填一個。數字大小、轉調留白照上面的設定。</p>
+    <label class="big-btn" id="scan-pick" role="button" aria-disabled="false">
+      選擇掃描的 PDF 檔送出
+      <input type="file" id="scan-file" accept="application/pdf,.pdf" hidden>
+    </label>
+    <div id="scan-state"></div>
+    <p class="hint">送出的譜、名字和 Email 會存在教會的雲端硬碟，只用來把標好的譜傳給您。</p>
+  </section>
 </main>
 
 <dialog id="alert">
@@ -316,6 +346,109 @@
     if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("file").click(); }
   });
   $("pick").tabIndex = 0;
+
+  // 掃描的譜（試用）：送到另一個收件服務（gas-scan/Code.js）排隊，維護的電腦定時處理（scan_queue.py），
+  // 標好用 LINE 小幫手或 Email 回覆。跟上面的「選擇 PDF 檔」完全分開。換部署時這裡的網址要跟著換
+  const SCAN_URL = "https://script.google.com/macros/s/AKfycby6L5z00Wxpoz4iq8D0HCfY3Tb_uN04rGlTFm2NQhXgLSS0_q0dOEmcjB6mDpPNGFpZ/exec";
+  const SCAN_MAX = 20 * 1024 * 1024; // 收件服務也只收 20 MB 以下
+  const SCAN_FAILED = "送出失敗，請確認網路連線，稍後再試一次。";
+  let scanBusy = false;
+
+  // 名字、Email 記在這支手機上，下次不用再打
+  try {
+    $("scan-line").value = localStorage.getItem("scan-line") || "";
+    $("scan-email").value = localStorage.getItem("scan-email") || "";
+  } catch (err) { /* 不能用 localStorage 就每次打 */ }
+
+  function setScanState(text, cls) {
+    $("scan-state").textContent = text;
+    $("scan-state").className = cls || "";
+  }
+
+  function fileBase64(file) {
+    return new Promise((resolve, reject) => {
+      const fr = new FileReader();
+      fr.onload = () => resolve(String(fr.result).split(",")[1]);
+      fr.onerror = () => reject(fr.error);
+      fr.readAsDataURL(file);
+    });
+  }
+
+  function scanDoneText(name, r, lineName, email) {
+    let text = "已經收到〈" + name + "〉";
+    if (r.ahead > 0) text += "，前面還有 " + r.ahead + " 份";
+    const ways = [];
+    if (r.ways.indexOf("LINE") >= 0) ways.push("用 LINE 小幫手傳給「" + lineName + "」");
+    if (r.ways.indexOf("Email") >= 0) ways.push("寄到 " + email);
+    text += "。\n標好會" + ways.join("，也會") + "，通常一天內。";
+    if (r.note) text += "\n（" + r.note + "）";
+    return text;
+  }
+
+  // 沒填名字也沒填 Email：先提醒，不打開選檔
+  $("scan-pick").addEventListener("click", (e) => {
+    if (scanBusy) { e.preventDefault(); return; }
+    if (!$("scan-line").value.trim() && !$("scan-email").value.trim()) {
+      e.preventDefault();
+      showAlert("請先填 LINE 小幫手登記的名字或 Email，標好才能傳給您。");
+    }
+  });
+  $("scan-pick").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("scan-pick").click(); }
+  });
+  $("scan-pick").tabIndex = 0;
+
+  $("scan-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f || scanBusy) return;
+    const lineName = $("scan-line").value.trim();
+    const email = $("scan-email").value.trim();
+    if (await notPdf(f)) {
+      showAlert("這個檔案不是 PDF。\n請先把譜掃描成 PDF 檔（檔名結尾是 .pdf）再送。");
+      return;
+    }
+    if (f.size > SCAN_MAX) {
+      showAlert("檔案太大（超過 20 MB），沒辦法送。");
+      return;
+    }
+    scanBusy = true;
+    $("scan-pick").setAttribute("aria-disabled", "true");
+    setScanState("傳送中：" + f.name + "（檔案大的話要等一下）");
+    try {
+      const data = await fileBase64(f);
+      const size = Number(document.querySelector('input[name="size"]:checked').value);
+      // text/plain：瀏覽器不用先問 Apps Script 允不允許跨網站（它不回應那種詢問）
+      const res = await fetch(SCAN_URL, {
+        method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked }),
+      });
+      const r = await res.json();
+      if (r.ok) {
+        try {
+          localStorage.setItem("scan-line", lineName);
+          localStorage.setItem("scan-email", email);
+        } catch (err) { /* 記不住也沒關係 */ }
+        const text = scanDoneText(f.name, r, lineName, email);
+        setScanState(text, "ok");
+        showAlert(text);
+      } else if (r.refused) {
+        setScanState(r.error, "bad");
+        showAlert(r.error);
+      } else {
+        console.warn("掃描的譜送出失敗：", r.error);
+        setScanState(SCAN_FAILED, "bad");
+        showAlert(SCAN_FAILED);
+      }
+    } catch (err) {
+      console.warn("掃描的譜送出失敗：", err);
+      setScanState(SCAN_FAILED, "bad");
+      showAlert(SCAN_FAILED);
+    } finally {
+      scanBusy = false;
+      $("scan-pick").setAttribute("aria-disabled", "false");
+    }
+  });
 </script>
 </body>
 </html>

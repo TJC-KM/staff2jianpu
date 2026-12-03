@@ -1,0 +1,492 @@
+/**
+ * 五線譜加簡譜：掃描的譜收件服務（Apps Script 網頁應用程式，跟 gas/ 的存檔服務是兩個專案）
+ *
+ * 網頁（index.html「掃描的譜」）把 PDF 送進來排隊，記在派工記錄試算表；
+ * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜再傳回來。
+ * 標好的譜存到「02.詩譜/加工回覆區」；要用 LINE 回覆的，寫一列到小幫手的發送排程（Schedule），由小幫手發出。
+ *
+ * 試算表、資料夾 ID 和鑰匙放在指令碼屬性，不寫在程式裡（這個 repo 是公開的）：
+ *   KEY               電腦領工作用的鑰匙（scan_queue.py setup-service 產生，第一次設定時寫進來）
+ *   JOB_SHEET_ID      派工記錄試算表（用第一個分頁，標題列沒有會自己補）
+ *   PARENT_FOLDER_ID  「02.詩譜」資料夾（底下的「加工回覆區」沒有會自己建）
+ *   LINE_SHEET_ID     LINE 小幫手的試算表（讀 Users 分頁找人、寫 Schedule 分頁發訊息）
+ */
+
+const HEADERS = ['編號', '收件時間', '原檔名', '原檔', '回覆方式', 'Email', 'LINE 姓名', 'LINE 編號', '設定',
+  '狀態', '開始處理', '處理次數', '處理完成時間', '標好的譜', '結果摘要', 'Email 回覆', 'LINE 回覆', '備註'];
+const OUT_FOLDER = '加工回覆區';
+const USERS_TAB = 'Users';
+const SCHEDULE_TAB = 'Schedule';
+const MAX_BYTES = 20 * 1024 * 1024;
+const PER_PERSON_PER_DAY = 3;
+const TOTAL_PER_DAY = 20;
+const STUCK_HOURS = 3; // 「處理中」超過這麼久沒回報（電腦當掉、關機），下次重新給
+const TZ = 'Asia/Taipei';
+const TIME_FORMAT = 'yyyy/MM/dd HH:mm';
+const TIME_COLUMNS = ['收件時間', '開始處理', '處理完成時間'];
+const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。';
+
+function doGet() {
+  return reply({ ok: true, service: '五線譜加簡譜：掃描的譜收件服務' });
+}
+
+function doPost(e) {
+  let body;
+  try {
+    body = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return reply({ ok: false, error: '傳來的資料格式不對' });
+  }
+  try {
+    if (body.action === 'submit') return reply(submit(body));
+    if (body.action === 'setup') return reply(setup(body));
+    checkKey(body.key);
+    if (body.action === 'check') return reply(check());
+    if (body.action === 'next') return reply(nextJob());
+    if (body.action === 'done') return reply(jobDone(body));
+    if (body.action === 'fail') return reply(jobFailed(body));
+    if (body.action === 'mailed') return reply(jobMailed(body));
+    return reply({ ok: false, error: '不認得的動作：' + body.action });
+  } catch (err) {
+    if (err.refused) return reply({ ok: false, refused: true, error: err.message });
+    console.error(err);
+    return reply({ ok: false, error: String(err.message || err) });
+  }
+}
+
+/**
+ * 網頁送來一份掃描的譜：檢查、存原檔、記一列「待處理」
+ */
+function submit(body) {
+  const name = String(body.name || '').replace(/[\\/:*?"<>|\r\n\t]/g, ' ').trim().slice(0, 120);
+  if (!/\.pdf$/i.test(name)) refuse('請選 PDF 檔（檔名結尾是 .pdf）。');
+  const email = String(body.email || '').trim().toLowerCase();
+  const lineName = String(body.lineName || '').replace(/\s+/g, '');
+  if (!email && !lineName) refuse('請填 LINE 小幫手登記的名字或 Email，標好才能傳給您。');
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) refuse('Email 格式不對，請再檢查一次。');
+  if (!body.data) refuse('沒有收到檔案，請再選一次。');
+  const bytes = Utilities.base64Decode(String(body.data));
+  if (bytes.length > MAX_BYTES) refuse('檔案太大（超過 20 MB），沒辦法收。');
+  if (!isPdf(bytes)) refuse('這個檔案不是 PDF。');
+  let size = 8;
+  if ([7, 8, 9].indexOf(Number(body.size)) >= 0) size = Number(body.size);
+  const blank = body.blank !== false;
+
+  let lineId = '';
+  let note = '';
+  if (lineName) {
+    const ids = findLineIds(lineName);
+    if (ids.length === 1) {
+      lineId = ids[0];
+    } else {
+      let why = 'LINE 小幫手的名單裡找不到「' + lineName + '」';
+      if (ids.length > 1) why = 'LINE 小幫手的名單裡有不只一位「' + lineName + '」';
+      if (!email) refuse(why + '。\n請填您在小幫手登記的名字，或改填 Email。');
+      note = why + '，這次只寄 Email。';
+    }
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = jobSheet();
+    const col = columns(sheet);
+    const rows = sheet.getDataRange().getValues().slice(1);
+    const today = Utilities.formatDate(new Date(), TZ, 'yyyy-MM-dd');
+    let lastNo = 0;
+    let ahead = 0;
+    let todayAll = 0;
+    let todayMine = 0;
+    rows.forEach(function (r) {
+      lastNo = Math.max(lastNo, Number(r[col['編號'] - 1]) || 0);
+      const status = r[col['狀態'] - 1];
+      if (status === '待處理' || status === '處理中') ahead++;
+      const time = r[col['收件時間'] - 1];
+      if (!(time instanceof Date) || Utilities.formatDate(time, TZ, 'yyyy-MM-dd') !== today) return;
+      todayAll++;
+      const sameEmail = email && String(r[col['Email'] - 1]).trim().toLowerCase() === email;
+      const sameName = lineName && String(r[col['LINE 姓名'] - 1]).trim() === lineName;
+      if (sameEmail || sameName) todayMine++;
+    });
+    if (todayAll >= TOTAL_PER_DAY) refuse('今天收的譜已經滿了，請明天再傳。');
+    if (todayMine >= PER_PERSON_PER_DAY) refuse('同一個人一天最多傳 ' + PER_PERSON_PER_DAY + ' 份，請明天再傳。');
+
+    const file = outFolder().createFile(Utilities.newBlob(bytes, 'application/pdf', name));
+    const ways = [];
+    if (email) ways.push('Email');
+    if (lineId) ways.push('LINE');
+    const no = lastNo + 1;
+    appendRecord(sheet, col, {
+      '編號': no,
+      '收件時間': new Date(),
+      '原檔名': safe(name),
+      '原檔': file.getUrl(),
+      '回覆方式': ways.join('、'),
+      'Email': safe(email),
+      'LINE 姓名': safe(lineName),
+      'LINE 編號': lineId,
+      '設定': settingText(size, blank),
+      '狀態': '待處理',
+      '備註': note,
+    });
+    return { ok: true, no: no, ahead: ahead, ways: ways, note: note };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 電腦來領工作：給最早一份「待處理」（或卡在「處理中」太久的），連原檔一起給
+ */
+function nextJob() {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = jobSheet();
+    const col = columns(sheet);
+    const data = sheet.getDataRange().getValues();
+    const now = new Date();
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      const status = r[col['狀態'] - 1];
+      const started = r[col['開始處理'] - 1];
+      let stuck = false;
+      if (status === '處理中') {
+        stuck = !(started instanceof Date) || now - started > STUCK_HOURS * 3600 * 1000;
+      }
+      if (status !== '待處理' && !stuck) continue;
+
+      let bytes;
+      try {
+        bytes = DriveApp.getFileById(fileId(r[col['原檔'] - 1])).getBlob().getBytes();
+      } catch (err) {
+        setCells(sheet, i + 1, col, { '狀態': '失敗', '處理完成時間': now, '結果摘要': '原檔打不開：' + err.message });
+        continue;
+      }
+      const tries = (Number(r[col['處理次數'] - 1]) || 0) + 1;
+      setCells(sheet, i + 1, col, { '狀態': '處理中', '開始處理': now, '處理次數': tries });
+      const setting = parseSetting(r[col['設定'] - 1]);
+      return {
+        ok: true,
+        job: {
+          no: Number(r[col['編號'] - 1]),
+          name: String(r[col['原檔名'] - 1]),
+          data: Utilities.base64Encode(bytes),
+          size: setting.size,
+          blank: setting.blank,
+          email: String(r[col['Email'] - 1]).trim(),
+          line: String(r[col['LINE 編號'] - 1]).trim() !== '',
+          tries: tries,
+        },
+      };
+    }
+    return { ok: true, job: null };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 電腦傳回標好的譜：存檔、開連結、記錄；要 LINE 回覆的排進小幫手
+ */
+function jobDone(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = jobSheet();
+    const col = columns(sheet);
+    const found = findRow(sheet, col, body.no);
+    const r = found.values;
+    const oldUrl = String(r[col['標好的譜'] - 1]).trim();
+    if (r[col['狀態'] - 1] === '完成' && oldUrl) return { ok: true, url: oldUrl, again: true };
+
+    const name = String(r[col['原檔名'] - 1]).replace(/\.pdf$/i, '') + '-簡譜.pdf';
+    const file = outFolder().createFile(
+      Utilities.newBlob(Utilities.base64Decode(String(body.data)), 'application/pdf', name));
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (err) {
+      console.warn('開連結失敗（資料夾本來就是知道連結的人可檢視的話不影響）：' + err.message);
+    }
+    const url = file.getUrl();
+    const values = {
+      '狀態': '完成',
+      '處理完成時間': new Date(),
+      '標好的譜': url,
+      '結果摘要': String(body.summary || '').slice(0, 3000),
+    };
+    const lineId = String(r[col['LINE 編號'] - 1]).trim();
+    if (lineId) {
+      const text = '平安！您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉已經標好簡譜了，請點連結下載：\n' +
+        url + '\n\n' + NOTICE;
+      values['LINE 回覆'] = queueLine(lineId, text);
+    }
+    setCells(sheet, found.row, col, values);
+    return { ok: true, url: url };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 電腦處理失敗：記錄原因；要 LINE 回覆的通知一聲
+ */
+function jobFailed(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = jobSheet();
+    const col = columns(sheet);
+    const found = findRow(sheet, col, body.no);
+    const r = found.values;
+    const reason = String(body.reason || '沒有說明原因');
+    const values = { '狀態': '失敗', '處理完成時間': new Date(), '結果摘要': reason.slice(0, 3000) };
+    const lineId = String(r[col['LINE 編號'] - 1]).trim();
+    const sent = String(r[col['LINE 回覆'] - 1]).trim();
+    if (lineId && !sent) {
+      const text = '平安！很抱歉，您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉沒辦法自動標簡譜：' +
+        reason + '。\n原檔已經留給維護的同工看看。';
+      values['LINE 回覆'] = queueLine(lineId, text);
+    }
+    setCells(sheet, found.row, col, values);
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 電腦寄完 Email（或寄失敗）回報結果
+ */
+function jobMailed(body) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = jobSheet();
+    const col = columns(sheet);
+    const found = findRow(sheet, col, body.no);
+    setCells(sheet, found.row, col, { 'Email 回覆': String(body.text || '').slice(0, 500) });
+    return { ok: true };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * 第一次設定（指令碼屬性還沒有 KEY）時直接收下鑰匙；之後要帶原本的鑰匙才能改
+ */
+function setup(body) {
+  const props = PropertiesService.getScriptProperties();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    const current = props.getProperty('KEY');
+    const values = {};
+    if (current) {
+      checkKey(body.key);
+    } else {
+      if (String(body.key || '').length < 32) throw new Error('鑰匙太短');
+      values.KEY = String(body.key);
+    }
+    if (body.newKey) {
+      if (String(body.newKey).length < 32) throw new Error('新鑰匙太短');
+      values.KEY = String(body.newKey);
+    }
+    ['JOB_SHEET_ID', 'PARENT_FOLDER_ID', 'LINE_SHEET_ID'].forEach(function (name) {
+      if (body[name]) values[name] = String(body[name]).trim();
+    });
+    props.setProperties(values);
+  } finally {
+    lock.releaseLock();
+  }
+  return check();
+}
+
+/**
+ * 檢查設定的試算表、資料夾都打得開（「加工回覆區」沒有會在這時建好）
+ */
+function check() {
+  const sheet = jobSheet();
+  const col = columns(sheet);
+  if (sheet.getMaxRows() > 1) {
+    TIME_COLUMNS.forEach(function (name) {
+      sheet.getRange(2, col[name], sheet.getMaxRows() - 1, 1).setNumberFormat(TIME_FORMAT);
+    });
+  }
+  const folder = outFolder();
+  const book = lineBook();
+  if (!book.getSheetByName(USERS_TAB)) throw new Error('小幫手試算表裡找不到 ' + USERS_TAB + ' 分頁');
+  if (!book.getSheetByName(SCHEDULE_TAB)) throw new Error('小幫手試算表裡找不到 ' + SCHEDULE_TAB + ' 分頁');
+  return { ok: true, jobs: Math.max(sheet.getLastRow() - 1, 0), folder: folder.getName() };
+}
+
+/**
+ * 在小幫手的發送排程加一列文字訊息（人名欄留空，小幫手每 30 分鐘發一次 pending 的列）
+ */
+function queueLine(userId, text) {
+  try {
+    const sheet = lineBook().getSheetByName(SCHEDULE_TAB);
+    const now = new Date();
+    sheet.appendRow([now, userId, 'text', text, '', '', 'pending', now]);
+    return '已排入小幫手 ' + Utilities.formatDate(now, TZ, 'MM/dd HH:mm');
+  } catch (err) {
+    console.error(err);
+    return '排入小幫手失敗：' + err.message;
+  }
+}
+
+/**
+ * 小幫手 Users 分頁 B 欄（名稱）跟填的名字完全相同的 userId（不分大小寫、不管空白）
+ */
+function findLineIds(name) {
+  const wanted = name.toLowerCase();
+  if (wanted.length < 2 || /^[-—–_.]*$/.test(wanted)) return [];
+  const sheet = lineBook().getSheetByName(USERS_TAB);
+  const last = sheet.getLastRow();
+  if (last < 2) return [];
+  const rows = sheet.getRange(2, 1, last - 1, 2).getValues();
+  const ids = [];
+  rows.forEach(function (r) {
+    const id = String(r[0]).trim();
+    const who = String(r[1]).replace(/\s+/g, '').toLowerCase();
+    if (id && who === wanted && ids.indexOf(id) < 0) ids.push(id);
+  });
+  return ids;
+}
+
+// 試算表的時區跟程式不同的話，寫進去的時間會差好幾個小時（新建的試算表常是美國時區）
+function jobSheet() {
+  const book = SpreadsheetApp.openById(prop('JOB_SHEET_ID'));
+  if (book.getSpreadsheetTimeZone() !== TZ) book.setSpreadsheetTimeZone(TZ);
+  return book.getSheets()[0];
+}
+
+function lineBook() {
+  return SpreadsheetApp.openById(prop('LINE_SHEET_ID'));
+}
+
+function outFolder() {
+  const parent = DriveApp.getFolderById(prop('PARENT_FOLDER_ID'));
+  const found = parent.getFoldersByName(OUT_FOLDER);
+  if (found.hasNext()) return found.next();
+  return parent.createFolder(OUT_FOLDER);
+}
+
+/**
+ * 標題名稱 → 第幾欄；缺的標題補在最後面（試算表欄位可以自己調順序）
+ */
+function columns(sheet) {
+  let head = [];
+  if (sheet.getLastColumn() > 0) {
+    head = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0].map(function (v) {
+      return String(v).trim();
+    });
+  }
+  const missing = HEADERS.filter(function (h) { return head.indexOf(h) < 0; });
+  if (missing.length) {
+    sheet.getRange(1, head.length + 1, 1, missing.length).setValues([missing]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+    head = head.concat(missing);
+  }
+  const col = {};
+  head.forEach(function (h, i) {
+    if (h) col[h] = i + 1;
+  });
+  return col;
+}
+
+function appendRecord(sheet, col, values) {
+  const row = [];
+  for (let i = 0; i < sheet.getLastColumn(); i++) row.push('');
+  Object.keys(values).forEach(function (name) {
+    row[col[name] - 1] = values[name];
+  });
+  sheet.appendRow(row);
+  formatTimes(sheet, sheet.getLastRow(), col, values);
+}
+
+function setCells(sheet, row, col, values) {
+  Object.keys(values).forEach(function (name) {
+    sheet.getRange(row, col[name]).setValue(values[name]);
+  });
+  formatTimes(sheet, row, col, values);
+}
+
+// 時間欄顯示到分鐘（不設的話有的格子只顯示日期）
+function formatTimes(sheet, row, col, values) {
+  Object.keys(values).forEach(function (name) {
+    if (values[name] instanceof Date) sheet.getRange(row, col[name]).setNumberFormat(TIME_FORMAT);
+  });
+}
+
+function findRow(sheet, col, no) {
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    if (Number(data[i][col['編號'] - 1]) === Number(no)) return { row: i + 1, values: data[i] };
+  }
+  throw new Error('找不到編號 ' + no);
+}
+
+function settingText(size, blank) {
+  return '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
+}
+
+function parseSetting(text) {
+  const s = String(text);
+  const m = s.match(/數字 (\d+) 點/);
+  let size = 8;
+  if (m) size = Number(m[1]);
+  return { size: size, blank: s.indexOf('照標') < 0 };
+}
+
+function fileId(url) {
+  const m = String(url).match(/\/d\/([\w-]+)/);
+  if (!m) throw new Error('原檔連結格式不對');
+  return m[1];
+}
+
+function isPdf(bytes) {
+  const head = [0x25, 0x50, 0x44, 0x46]; // %PDF
+  const limit = Math.min(bytes.length - 4, 1024);
+  for (let i = 0; i <= limit; i++) {
+    if (bytes[i] === head[0] && bytes[i + 1] === head[1] && bytes[i + 2] === head[2] && bytes[i + 3] === head[3]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// 使用者填的字開頭是 = + - @ 的話，試算表會當成公式
+function safe(text) {
+  if (/^[=+\-@]/.test(text)) return "'" + text;
+  return text;
+}
+
+function prop(name) {
+  const value = PropertiesService.getScriptProperties().getProperty(name);
+  if (!value) throw new Error('指令碼屬性還沒設定 ' + name);
+  return value;
+}
+
+function checkKey(key) {
+  const real = PropertiesService.getScriptProperties().getProperty('KEY');
+  if (!real || String(key || '') !== real) throw new Error('鑰匙不對');
+}
+
+function refuse(message) {
+  const err = new Error(message);
+  err.refused = true;
+  throw err;
+}
+
+function reply(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * 部署後在編輯器執行一次這個函式、按「允許」授權，網頁才收得到（不會改任何資料）
+ */
+function authorize() {
+  DriveApp.getRootFolder();
+  console.log('授權完成');
+}

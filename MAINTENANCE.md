@@ -93,6 +93,9 @@
 
 - 另一支程式，不改 `staff2jianpu.py`，只借用它算簡譜、分聲部、擺數字的函式。🚨 所以改了 `staff2jianpu.py` 裡這些函式（`assign_voices`、`jianpu`、`draw_row`、`match_line_break_ties`…），這支也會跟著變
 - 網頁上還沒有按鈕：Audiveris 是 Java 程式，瀏覽器跑不了，要另外架伺服器。照負責人的決定，之後是**另外做一個按鈕**，不塞進原本的「選擇 PDF 檔」
+- **先不架伺服器**（2026-12-03 負責人決定）：網頁版選了 PDF 本來就會存一份到「02.詩譜」，掃描的譜由維護的人在自己電腦上跑這支程式，標好再交給詩班。實際用一陣子、看詩班的反應再決定要不要架
+  - 那時想過的方案（費用是粗估，沒在伺服器上測過）：Cloudflare Containers（Workers 付費方案每月 5 美元，內含額度約夠每月 50 份 10 頁的譜；教會其他 Worker 也在 Cloudflare，傾向用這個）、Google Cloud Run（免費額度夠用，但要綁信用卡）、Hugging Face Spaces（免費，但 48 小時沒人用會睡著）、一台一直開著的電腦
+  - 那時在筆電（8 執行緒）實測：5 頁約 110 秒，記憶體最多約 1 GB
 - 另一個做法（Audiveris 匯出 MusicXML → 開進 MuseScore 人工修正 → 匯出 PDF → 用現在的網頁標）也列在待辦，還沒試
 
 ### 準備 🔧

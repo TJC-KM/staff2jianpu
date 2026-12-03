@@ -26,6 +26,7 @@ const TIME_FORMAT = 'yyyy/MM/dd HH:mm';
 const TIME_COLUMNS = ['收件時間', '開始處理', '處理完成時間'];
 const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。';
 const NOTICE_CLEAN = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。';
+const NO_CHART = '第一頁左上角沒有空位，這次沒有加上升降記號對照圖。';
 
 function doGet() {
   return reply({ ok: true, service: '五線譜加簡譜：掃描的譜收件服務' });
@@ -72,6 +73,7 @@ function submit(body) {
   let size = 8;
   if ([7, 8, 9].indexOf(Number(body.size)) >= 0) size = Number(body.size);
   const blank = body.blank !== false;
+  const chart = body.chart === true;
 
   let lineId = '';
   let note = '';
@@ -132,7 +134,7 @@ function submit(body) {
       'Email': safe(email),
       'LINE 姓名': safe(lineName),
       'LINE 編號': lineId,
-      '設定': settingText(size, blank),
+      '設定': settingText(size, blank, chart),
       '狀態': '待處理',
       '備註': note,
     });
@@ -181,6 +183,7 @@ function nextJob() {
           data: Utilities.base64Encode(bytes),
           size: setting.size,
           blank: setting.blank,
+          chart: setting.chart,
           email: String(r[col['Email'] - 1]).trim(),
           line: String(r[col['LINE 編號'] - 1]).trim() !== '',
           tries: tries,
@@ -223,7 +226,7 @@ function jobDone(body) {
     };
     const lineId = String(r[col['LINE 編號'] - 1]).trim();
     if (lineId) {
-      values['LINE 回覆'] = queueDoneLines(lineId, title, url, cleanUrl, Number(body.marks));
+      values['LINE 回覆'] = queueDoneLines(lineId, title, url, cleanUrl, Number(body.marks), body.chart === false);
     }
     setCells(sheet, found.row, col, values);
     return { ok: true, url: url, cleanUrl: cleanUrl };
@@ -341,7 +344,7 @@ function saveResult(data, name) {
 /**
  * 標好的通知：有列印用的一份就分兩則（橘框標記、列印用），回傳要記在「LINE 回覆」的文字
  */
-function queueDoneLines(lineId, title, url, cleanUrl, marks) {
+function queueDoneLines(lineId, title, url, cleanUrl, marks, noChart) {
   const hello = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經標好簡譜了';
   if (!cleanUrl) return queueLine(lineId, hello + '，請點連結下載：\n' + url + '\n\n' + NOTICE);
 
@@ -349,6 +352,7 @@ function queueDoneLines(lineId, title, url, cleanUrl, marks) {
   if (marks === 0) {
     first = hello + '，分兩則傳給您。\n\n第 1 份是核對用的，這次電腦沒有特別沒把握的地方，所以沒有橘色記號：\n' + url;
   }
+  if (noChart) first += '\n\n' + NO_CHART;
   const second = '〈' + title + '〉第 2 份沒有橘色記號，方便印出來，自己手寫補上、改正：\n' + cleanUrl + '\n\n' + NOTICE_CLEAN;
   const a = queueLine(lineId, first);
   const b = queueLine(lineId, second);
@@ -463,8 +467,10 @@ function findRow(sheet, col, no) {
   throw new Error('找不到編號 ' + no);
 }
 
-function settingText(size, blank) {
-  return '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
+function settingText(size, blank, chart) {
+  let text = '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
+  if (chart) text += '、附對照圖';
+  return text;
 }
 
 function parseSetting(text) {
@@ -472,7 +478,7 @@ function parseSetting(text) {
   const m = s.match(/數字 (\d+) 點/);
   let size = 8;
   if (m) size = Number(m[1]);
-  return { size: size, blank: s.indexOf('照標') < 0 };
+  return { size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0 };
 }
 
 function fileId(url) {

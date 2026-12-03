@@ -42,6 +42,8 @@ MAX_TRIES = 2  # 同一份領了這麼多次都沒做完（處理到一半電腦
 MAX_ATTACH = 18 * 1024 * 1024  # Gmail 附件上限 25 MB，編碼後會大三分之一；超過只給連結
 NOTICE = "這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
 NOTICE_CLEAN = "這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。"
+NO_CHART = "第一頁左上角沒有空位，這次沒有加上升降記號對照圖。"
+CHART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solfege-chart.png")
 FOOTER = f"——\n這封信是「五線譜加簡譜」自動寄出的：{SITE}"
 
 log = logging.getLogger("scan_queue")
@@ -235,8 +237,9 @@ def handle(job, exe):
             if omr is None:
                 give_up(job, "電腦認不出這份譜（可能不是五線譜，或掃描得太模糊、太斜）")
                 return
+            chart = CHART if job.get("chart") else None
             r = annotate_scan(src, out, omr, size=job["size"], blank_key_change=job["blank"], log=note,
-                              pdf_clean=clean_out)
+                              pdf_clean=clean_out, chart=chart)
         except subprocess.TimeoutExpired:
             give_up(job, "電腦辨識太久，沒有完成")
             return
@@ -255,12 +258,14 @@ def handle(job, exe):
     notes = user_notes(lines)
     summary = (f"{r['numbers']} 個數字，人聲譜表 {r['vocal']} 條；沒把握 {r['low']}、和弦少音 {r['chord']}、"
                f"分不出聲部 {r['voice']}、空小節 {r['empty']}")
+    if r["chart"] is False:
+        summary += "；第一頁左上角沒有空位放對照圖"
     if notes:
         summary += "\n" + "\n".join(notes)
     marks = r["low"] + r["chord"] + r["voice"] + r["empty"]
     try:
         reply = call("done", timeout=600, no=no, data=base64.b64encode(pdf).decode("ascii"),
-                     clean=base64.b64encode(clean).decode("ascii"), marks=marks, summary=summary)
+                     clean=base64.b64encode(clean).decode("ascii"), marks=marks, chart=r["chart"], summary=summary)
     except ServiceError as e:
         log.error(f"#{no} 傳回標好的譜失敗：{e}（之後會再領到這份重做）")
         return
@@ -277,6 +282,8 @@ def handle(job, exe):
         what = "這封是核對用的一份。這次電腦沒有特別沒把握的地方，所以沒有橘色記號。"
     body = (f"平安！\n\n您在「五線譜加簡譜」網頁傳的〈{job['name']}〉已經標好簡譜了，分兩封信寄給您。\n\n"
             f"{what}{where}\n\n共標了 {r['numbers']} 個數字。\n")
+    if r["chart"] is False:
+        body += f"\n{NO_CHART}\n"
     if notes:
         body += "\n要請您核對、或自己手寫的地方：\n" + "\n".join("・" + t for t in notes) + "\n"
     body += f"\n{NOTICE}\n\n{FOOTER}\n"

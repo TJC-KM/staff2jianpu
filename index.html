@@ -184,7 +184,7 @@
         <span class="text">兩個都要<small>LINE、Email 都會收到</small></span>
       </label>
     </div>
-    <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。</p>
+    <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。平日佳。</p>
 
     <p class="step">② 填收件資料</p>
     <p id="scan-no-way">請先在 ① 選好要怎麼收。</p>
@@ -201,7 +201,7 @@
     </div>
 
     <p class="step">③ 選掃描的 PDF 檔送出</p>
-    <p class="hint">數字大小、轉調留白照上面的設定。</p>
+    <p class="hint">數字大小、轉調留白、升降記號對照圖，照上面的設定。</p>
     <label class="big-btn" id="scan-pick" role="button" aria-disabled="false">
       選擇掃描的 PDF 檔送出
       <input type="file" id="scan-file" accept="application/pdf,.pdf" hidden>
@@ -599,7 +599,7 @@
       // text/plain：瀏覽器不用先問 Apps Script 允不允許跨網站（它不回應那種詢問）
       const res = await fetch(SCAN_URL, {
         method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked }),
+        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked, chart: $("chart").checked }),
       });
       const r = await res.json();
       if (r.ok) {

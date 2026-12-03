@@ -86,6 +86,18 @@ def submit(path, **kw):
     return post(body)
 
 
+chart_pix = fitz.Pixmap(os.path.join(repo, "solfege-chart.png"))
+
+
+def chart_rects(msg):
+    """信的附件第一頁上，升降記號對照圖的位置（沒有就是空的）和頁面大小"""
+    pdf = fitz.open(stream=next(msg.iter_attachments()).get_content(), filetype="pdf")
+    pg = pdf[0]
+    rects = [r for img in pg.get_images() if (img[2], img[3]) == (chart_pix.width, chart_pix.height)
+             for r in pg.get_image_rects(img[0])]
+    return rects, pg.rect
+
+
 def state():
     urllib.request.urlopen(URL + "dump").read()
     with open(os.path.join(dump_dir, "state.json"), encoding="utf-8") as f:
@@ -108,7 +120,7 @@ try:
     store.update(url=URL, key=key, smtp_user="sender@example.com", smtp_pass="apppass")
 
     print("網頁送件")
-    r = submit(good, email="A@Example.com ", lineName="王 小明")
+    r = submit(good, email="A@Example.com ", lineName="王 小明", chart=True)
     check(r["ok"] and r["ways"] == ["Email", "LINE"] and r["ahead"] == 0, f"Email＋LINE：{r}")
     r = submit(good, lineName="李大同")
     check(not r["ok"] and "不只一位" in r["error"], f"同名兩位、沒填 Email 不收：{r}")
@@ -135,6 +147,7 @@ try:
     rows = [dict(zip(head, row)) for row in s["job"][1:]]
     check(len(rows) == 6, f"派工記錄 6 筆（實際 {len(rows)}）")
     check(rows[0]["Email"] == "a@example.com" and rows[0]["LINE 姓名"] == "王小明" and rows[0]["LINE 編號"] == "Uaaa", "第 1 筆欄位")
+    check(rows[0]["設定"] == "數字 8 點、轉調前後留白、附對照圖", "第 1 筆設定有附對照圖")
     check(rows[1]["設定"] == "數字 9 點、轉調前後照標" and rows[1]["LINE 編號"] == "", "第 2 筆設定、沒有 LINE 編號")
     check(all(r["狀態"] == "待處理" for r in rows), "都是待處理")
     check(s["tz"]["JOB"] == "Asia/Taipei", "派工記錄的時區改成台北")
@@ -198,6 +211,8 @@ try:
         orange.append(sum(1 for pg in pdf for d in pg.get_drawings() if d.get("color") and
                           all(abs(a - b) < .01 for a, b in zip(d["color"], (1.0, 0.5, 0.0)))))
     check(orange[0] > 0 and orange[1] == 0, f"橘框標記那份有橘色記號、列印用那份沒有：{orange}")
+    check(len(chart_rects(sent[0])[0]) == 1 and len(chart_rects(sent[1])[0]) == 1, "有勾對照圖：兩份第一頁都有對照圖")
+    check(len(chart_rects(sent[4])[0]) == 0, "沒勾對照圖：沒有對照圖")
     raw = sent[0].as_bytes()
     check(email.message_from_bytes(raw)["From"] is not None, "寄件人有寫")
     with open(os.path.join(dump_dir, "mail1.eml"), "wb") as f:
@@ -211,7 +226,7 @@ try:
     calm = os.path.join(T, "一生約定.pdf")
     omrs[os.path.getsize(calm)] = os.path.join(T, "一生約定-辨識.omr")
     sent.clear()
-    submit(calm, lineName="王小明", email="e@example.com")
+    submit(calm, lineName="王小明", email="e@example.com", chart=True)
     scan_queue.cmd_run(A())
     s = state()
     last_line = s["schedule"][-2][3]
@@ -219,6 +234,23 @@ try:
     second_mail = sent[1].get_body(("plain",)).get_content()
     check("第 1 份是核對用的" in last_line and "沒有特別沒把握" in first_mail and "另一封信" not in second_mail,
           "沒有橘色記號時，LINE 和信都說這次沒有橘色記號")
+    rects, page = chart_rects(sent[1])
+    check(len(rects) == 1 and rects[0].width / page.width > 0.18, f"大張的掃描頁，對照圖跟著放大：寬 {rects[0].width:.0f}／頁寬 {page.width:.0f}")
+
+    print("第一頁左上角沒有空位放對照圖")
+    full = os.path.join(T, "THE LORD BLESS YOU AND KEEP YOU.pdf")
+    omrs[os.path.getsize(full)] = os.path.join(T, "THE LORD BLESS YOU AND KEEP YOU-辨識.omr")
+    sent.clear()
+    r = submit(full, lineName="王小明", email="f@example.com", chart=True)
+    check(r["ok"], f"送件：{r}")
+    scan_queue.cmd_run(A())
+    s = state()
+    last = dict(zip(head, s["job"][-1]))
+    first_line = s["schedule"][-2][3]
+    first_mail = sent[0].get_body(("plain",)).get_content()
+    check(last["狀態"] == "完成" and "沒有空位" in last["結果摘要"], f"派工記錄寫沒有空位：{last['結果摘要'][:80]}")
+    check("沒有加上升降記號對照圖" in first_line and "沒有加上升降記號對照圖" in first_mail, "LINE 第 1 則和第 1 封信都說沒有加上對照圖")
+    check(len(chart_rects(sent[0])[0]) == 0, "沒有硬放對照圖")
 
     print("卡在處理中")
     submit(good, email="d@example.com")

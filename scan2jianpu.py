@@ -9,6 +9,7 @@ Audiveris 是 Java 程式，只能在電腦上跑（網頁版不行），目前�
   --audiveris 路徑   Audiveris.exe 在哪（也可以設環境變數 AUDIVERIS）
   --vocal 1          每一行第幾個譜表是人聲（自動判斷錯時用，可以寫 1,2）
   --keep-key-change  轉調前後的小節也照標（預設留白）
+  --chart solfege-chart.png  第一頁左上角放升降記號對照圖
 
 只用 Audiveris 認出的「符頭位置和高低」，不用它算的節奏（節奏常算不起來，匯出的 MusicXML 會漏音）。
 跑完會在結果旁邊留一份「原檔名-辨識.omr」：認錯的音可以用 Audiveris 打開修正、存檔，再用 --omr 重標。
@@ -25,7 +26,7 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 from staff2jianpu import (COLORS, KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
-                          at, best_ref_octaves, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
+                          at, best_ref_octaves, chart_spot, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
                           match_line_break_ties, measures, part_of)
 
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
@@ -455,6 +456,25 @@ def add_notice(page, text):
     page.insert_text((36 * zoom, 22 * zoom), text, fontname="china-t", fontsize=9 * zoom, color=(0.45, 0.45, 0.45))
 
 
+def add_chart(page, chart_path, log=print):
+    """第一頁左上角的空白處放升降記號對照圖，放不下回傳 False（不硬放）。
+    位置用打譜軟體 PDF 那套找：先空出灰字提醒的位置，大張的頁面縮成 A4 寬來找，再放大回去"""
+    zoom = page_zoom(page)
+    probe = fitz.open()
+    small = probe.new_page(width=page.rect.width / zoom, height=page.rect.height / zoom)
+    small.insert_image(small.rect, pixmap=page.get_pixmap(matrix=fitz.Matrix(2 / zoom, 2 / zoom), colorspace=fitz.csGRAY))
+    small.insert_text((36, 22), NOTICE, fontname="china-t", fontsize=9)
+    img = fitz.Pixmap(chart_path)
+    spot = chart_spot(small, img.width / img.height)
+    probe.close()
+    if spot is None:
+        log("升降記號對照圖：第一頁左上角沒有空位，沒有加上")
+        return False
+    page.insert_image(fitz.Rect(spot.x0 * zoom, spot.y0 * zoom, spot.x1 * zoom, spot.y1 * zoom), filename=chart_path)
+    log("升降記號對照圖：放在第一頁左上角")
+    return True
+
+
 def draw_marks(doc, marks):
     """要核對的地方畫上橘色圈、橘色框"""
     shapes = {}
@@ -472,8 +492,9 @@ def draw_marks(doc, marks):
 
 
 def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, blank_key_change=True,
-                  log=print, debug=False, pdf_clean=None):
-    """標簡譜存到 pdf_out（要核對的地方有橘色圈、橘色框）；有給 pdf_clean 就另存一份沒有橘色記號的"""
+                  log=print, debug=False, pdf_clean=None, chart=None):
+    """標簡譜存到 pdf_out（要核對的地方有橘色圈、橘色框）；有給 pdf_clean 就另存一份沒有橘色記號的。
+    chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（兩份都放；回傳的 chart 是有沒有放上去）"""
     doc = fitz.open(pdf_in)
     z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
@@ -657,6 +678,8 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 marks.append((pi, ("rect", box), 0.9 * zoom))
         shape.commit()
 
+    chart_added = add_chart(doc[0], chart, log) if chart else None  # 數字寫好再放，才不會蓋到數字
+
     # 列印用的一份：只有數字，沒有橘色記號，給人印出來自己手寫補上
     if pdf_clean:
         clean = fitz.open("pdf", doc.tobytes())
@@ -676,7 +699,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         if where:
             log(f"{titles[reason]}：{len(where)} 個：" + "、".join(f"第 {b} 小節（第 {pg} 頁）" for pg, b in where))
     log(f"完成：{total} 個數字 → {pdf_out}")
-    return dict(numbers=total, vocal=vocal_count, **{k: len(v) for k, v in flags.items()})
+    return dict(numbers=total, vocal=vocal_count, chart=chart_added, **{k: len(v) for k, v in flags.items()})
 
 
 def main():
@@ -688,6 +711,7 @@ def main():
     ap.add_argument("--size", type=float, default=8.0, help="數字大小（點），預設 8")
     ap.add_argument("--vocal", help="每一行第幾個譜表是人聲，例如 1,2（自動判斷錯時用）")
     ap.add_argument("--keep-key-change", action="store_true", help="轉調前後的小節也照標（預設留白）")
+    ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     base = args.pdf.rsplit(".", 1)[0]
@@ -710,7 +734,7 @@ def main():
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
     clean = out.rsplit(".", 1)[0] + "-列印用.pdf"
     r = annotate_scan(args.pdf, out, omr, size=args.size, vocal_override=vocal,
-                      blank_key_change=not args.keep_key_change, debug=args.debug, pdf_clean=clean)
+                      blank_key_change=not args.keep_key_change, debug=args.debug, pdf_clean=clean, chart=args.chart)
     if r["numbers"]:
         print(f"列印用（沒有橘色記號）：{clean}")
     return 0 if r["numbers"] else 1

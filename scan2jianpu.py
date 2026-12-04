@@ -60,6 +60,7 @@ def run_audiveris(exe, pdf, log, timeout=None):
         if any(not 300 <= page.rect.width <= 1000 for page in doc):
             fixed = fitz.open()
             for i, page in enumerate(doc):
+                page.remove_rotation()  # show_pdf_page 不管「顯示時轉 90 度」的設定，先轉正
                 q = fixed.new_page(width=595, height=page.rect.height * 595 / page.rect.width)
                 q.show_pdf_page(q.rect, doc, i)
             fixed.save(src)
@@ -545,6 +546,9 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
     chart：升降記號對照圖的 PNG 路徑，有給就放在第一頁左上角（兩份都放；回傳的 chart 是有沒有放上去）
     letters：寫英文字 d r m f s l t（預設寫數字 1～7）；colored：每一部不同顏色（預設都用藍色）"""
     doc = fitz.open(pdf_in)
+    for page in doc:
+        # 影印機常把橫的圖存成「顯示時轉 90 度」：先轉正，數字、圈、框才會寫在看到的位置（沒轉的頁面不變）
+        page.remove_rotation()
     z = zipfile.ZipFile(__import__("io").BytesIO(omr_bytes))
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
     prev_key = None  # 上一行（有人聲的）結尾的 (調號, 主音)

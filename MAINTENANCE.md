@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.6，裡面一起包了讀掃描譜用的 Audiveris） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.7，裡面一起包了讀掃描譜用的 Audiveris） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -409,6 +409,7 @@ python tests/accuracy.py
 | 日期 | 版本 | 假掃描（8 份電子檔） | 看到的問題 |
 |---|---|---|---|
 | 2026-12-04 | v1.6，Audiveris 5.11.0 | 應標 6916，標對 96.3%，要手寫 1.2%，每 100 個數字錯 17.8 個（不算願聖靈是 3.2 個） | 願聖靈感動你伴奏：鋼琴整份沒認到大括號，標了 1238 個數字。look-at-the-world：Audiveris 漏認臨時記號（降A 標成 6）144 個。其他 6 份每 100 個錯 0～2.8 個 |
+| 2026-12-05 | v1.7，Audiveris 5.11.0 | 應標 6916，標對 96.3%，要手寫 1.2%，每 100 個數字錯 3.1 個 | 願聖靈感動你伴奏修好（每 100 個錯 88.1 → 0.6 個）。譜號的修正只改到 5 份真掃描，假掃描的成績沒變。look-at-the-world 還是每 100 個錯 9.2 個（Audiveris 漏認臨時記號） |
 
 ## 複製連結按鈕搬到別的專案 [程式]
 

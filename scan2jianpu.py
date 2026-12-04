@@ -181,6 +181,63 @@ def staff_lines(sheet, staff_el):
     return ys[0] * sheet.sy, ys[-1] * sheet.sy
 
 
+CLEF_NAMES = {"treble": "高音譜號", "bass": "低音譜號", "treble8": "高音譜號（低八度）"}
+
+
+def staff_clefs(sheet, staff_el):
+    """這條譜表的譜號 [(x, 譜號)]，回傳第二個值是去掉了幾個 Audiveris 多半認錯的譜號：
+    - 低音譜號的上緣比最上面那條線低 1.4 個線距以上、Audiveris 又沒把握（低於 0.8）：真的低音譜號貼著最上面那條線，
+      這種多半是把高音譜號認錯
+    - 第一個音前面有兩個以上譜號：只留 Audiveris 最有把握的那個（另一個多半是拍號、調號認錯）"""
+    top, bottom = staff_lines(sheet, staff_el)
+    sp = (bottom - top) / 4
+    sid = staff_el.get("id")
+    first = min([bounds(h)[0] for h in sheet.of("head", sid)] + [float("inf")])
+    kept, lead = [], []
+    found = sheet.of("clef", sid)
+    for c in found:
+        x, y, w, h = bounds(c)
+        name = clef_name(c)
+        grade = float(c.get("ctx-grade") or c.get("grade") or 0)
+        if name == "bass" and (y * sheet.sy - top) / sp > 1.4 and grade < 0.8:
+            continue
+        item = (x * sheet.sx, name, grade)
+        if x < first:
+            lead.append(item)
+        else:
+            kept.append(item)
+    if lead:
+        kept.append(max(lead, key=lambda it: it[2]))
+    clefs = sorted((x, name) for x, name, _ in kept)
+    return clefs, len(found) - len(clefs)
+
+
+def lead_clef(clefs, staff_el, sheet):
+    """第一個音前面的譜號，沒有就是 None（整行沒有音的譜表看第一個譜號）"""
+    heads = [bounds(h)[0] * sheet.sx for h in sheet.of("head", staff_el.get("id"))]
+    if not clefs or (heads and clefs[0][0] >= min(heads)):
+        return None
+    return clefs[0][1]
+
+
+def usual_clefs(sheets, override, piano_below):
+    """整份譜每一行同一個位置的人聲譜表（{(這行有幾條人聲, 第幾條): 譜號}），一半以上的行讀到同一個譜號才算"""
+    seen = {}
+    for sheet in sheets.values():
+        for system in sheet.root.iter("system"):
+            chosen, _ = vocal_staves(system, override, piano_below)
+            for role, (_, el) in enumerate(chosen):
+                clef = lead_clef(staff_clefs(sheet, el)[0], el, sheet)
+                if clef:
+                    seen.setdefault((len(chosen), role), []).append(clef)
+    usual = {}
+    for spot, clefs in seen.items():
+        best = max(set(clefs), key=clefs.count)
+        if clefs.count(best) * 2 > len(clefs):
+            usual[spot] = best
+    return usual
+
+
 def staff_keys(sheet, staff_el):
     """這條譜表的調號 [(x, 調號, 主音)]：同一群（間隔不到 3 線距）的升降記號數一數；只有還原記號 = 轉回 C 大調。"""
     top, bottom = staff_lines(sheet, staff_el)
@@ -276,7 +333,8 @@ def build_staff(sheet, staff_el, bars, sys_no, idx):
                x1=float(staff_el.get("right")) * sx, sys=sys_no, idx=idx)
     st.barlines = [left for left, _ in bars[1:]]
     st.end_x = bars[-1][1] if bars else st.x1
-    st.clefs = sorted((bounds(c)[0] * sx, clef_name(c)) for c in sheet.of("clef", sid))
+    st.clefs, st.clefs_dropped = staff_clefs(sheet, staff_el)
+    st.lead_clef = lead_clef(st.clefs, staff_el, sheet)
 
     st.keys = staff_keys(sheet, staff_el)
 
@@ -578,6 +636,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         else:
             log(f"第 {pi + 1} 頁：Audiveris 認不出樂譜，這頁沒有標")
     piano_below = piano_at_bottom(sheets)
+    usual = usual_clefs(sheets, vocal_override, piano_below)
     brace_lines = []  # 用「大括號」退路的行在第幾頁（整份常常每行都是，最後只寫一句）
     for pi, page in enumerate(doc):
         p = {"page": page, "vocal": [], "work": [], "systems": []}
@@ -596,6 +655,19 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 brace_lines.append(pi + 1)
             for role, (idx, s) in enumerate(chosen):
                 st = build_staff(sheet, s, bars, sys_no, idx)
+                # 第一個音前面沒有譜號（沒認到、或認錯被去掉）：照其他行同一個位置的譜號，都沒有才用高音譜號
+                if not st.notes:
+                    pass
+                elif st.lead_clef is None:
+                    guess = usual.get((len(chosen), role), "treble")
+                    if guess != "treble":
+                        st.clefs.insert(0, (st.x0, guess))
+                    if guess != "treble" or st.clefs_dropped:
+                        log(f"第 {pi + 1} 頁第 {sys_no + 1} 行第 {role + 1} 條人聲：譜號沒認到或認錯，"
+                            f"照其他行用{CLEF_NAMES[guess]}，請核對")
+                elif st.clefs_dropped:
+                    log(f"第 {pi + 1} 頁第 {sys_no + 1} 行第 {role + 1} 條人聲：有譜號像是認錯，"
+                        f"沒有採用，用{CLEF_NAMES[st.lead_clef]}，請核對")
                 if ink is None:
                     ink = InkMap(page)
                 mark_ties(st, ink)

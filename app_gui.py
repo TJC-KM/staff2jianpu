@@ -5,30 +5,38 @@
 - 掃描或拍照的 PDF：一起打包的 Audiveris 先辨識音符，再用 scan2jianpu.py 標（每頁大約半分鐘）
 也可以把 PDF 拖到程式圖示上開啟（Windows，當成打譜軟體匯出的 PDF）。
 """
+import datetime
 import hashlib
+import json
 import os
 import queue
 import shutil
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import tkinter as tk
+import urllib.request
+import webbrowser
 from tkinter import filedialog, font as tkfont, ttk
 
 import scan2jianpu
 import staff2jianpu
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.4"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
-VERSION_DATE = "2026 年 12 月 3 日"
+VERSION = "v1.5"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION_DATE = "2026 年 12 月 4 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 # 寫數字或英文字、藍色或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
 WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]
 COLOR_MODES = [("藍色", 0), ("彩色（每一部不同色）", 1)]
 DEFAULT_SIZE = 8.0
 WEB = "jianpu.liming-tjc.org"
+# 檢查新版：問 GitHub 的 Releases 最新發佈的是哪一版（預先發佈的不算），比這一版新就提醒、請他到網頁下載
+RELEASE_API = "https://api.github.com/repos/TJC-KM/staff2jianpu/releases/latest"
+DOWNLOAD_PAGE = f"https://{WEB}/#desktop"
 
 # 顏色跟網頁版 index.html 一致
 BG = "#fafafa"
@@ -169,6 +177,44 @@ def open_path(path):
         subprocess.run(["xdg-open", path], check=False)
 
 
+def version_numbers(tag):
+    """「v1.5」→ (1, 5)；不是這種寫法的回傳 None"""
+    parts = tag.strip().lstrip("vV").split(".")
+    if not all(p.isdigit() for p in parts):
+        return None
+    return tuple(int(p) for p in parts)
+
+
+def https_context():
+    """連網的憑證：Mac 打包的程式找不到系統的憑證，用 certifi 帶的那份；Windows 用系統的"""
+    if sys.platform == "darwin":
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    return ssl.create_default_context()
+
+
+def latest_release(timeout=8):
+    """GitHub 上最新發佈的版本：("v1.5", "2026 年 12 月 4 日")。連不上、回應看不懂會丟例外"""
+    req = urllib.request.Request(RELEASE_API, headers={"Accept": "application/vnd.github+json",
+                                                        "User-Agent": f"staff2jianpu-desktop/{VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout, context=https_context()) as r:
+        data = json.load(r)
+    when = datetime.datetime.strptime(data["published_at"], "%Y-%m-%dT%H:%M:%SZ") + datetime.timedelta(hours=8)
+    return data["tag_name"], f"{when.year} 年 {when.month} 月 {when.day} 日"
+
+
+def newer_release():
+    """有比這一版新的就回傳 (版本, 日期)；沒有新版、沒網路、GitHub 沒回應都回傳 None，不打擾使用者"""
+    try:
+        tag, date = latest_release()
+    except Exception:  # 沒網路、逾時、GitHub 限制次數（同一個網路每小時 60 次）、回應格式變了
+        return None
+    new, mine = version_numbers(tag), version_numbers(VERSION)
+    if new is None or mine is None or new <= mine:
+        return None
+    return tag, date
+
+
 def scanned_problem(text):
     """打譜軟體那條路讀到掃描的譜：比對 staff2jianpu.problem_message() 的字
     （網頁版 index.html 的 scannedProblem() 也一樣），那邊的字改了要一起改，不然不會建議改用掃描的方式"""
@@ -193,8 +239,8 @@ def scan_open_problem(problem):
 
 
 def self_check(report):
-    """打包後的自動檢查（build.yml 用 --check 呼叫）：對照圖、Audiveris 有沒有包進去、能不能執行。
-    結果寫到 report 檔，都正常回傳 0"""
+    """打包後的自動檢查（build.yml 用 --check 呼叫）：對照圖、Audiveris 有沒有包進去、能不能執行，
+    連不連得上網（檢查新版用）。結果寫到 report 檔，都正常回傳 0"""
     lines = []
     ok = True
     chart = chart_file()
@@ -217,6 +263,18 @@ def self_check(report):
         except (OSError, subprocess.TimeoutExpired) as e:
             lines.append(f"Audiveris 執行失敗：{e}")
             ok = False
+    # 檢查新版要連網：憑證沒包進去時連不上，視窗不會報錯、只是永遠不提醒，所以在這裡擋
+    try:
+        with urllib.request.urlopen(f"https://{WEB}/", timeout=20, context=https_context()) as r:
+            lines.append(f"連網：{WEB} 回應 {r.status}（憑證正常）")
+    except Exception as e:
+        lines.append(f"連網：{WEB} 連不上：{e}")
+        ok = False
+    try:
+        tag, date = latest_release(timeout=20)
+        lines.append(f"GitHub 最新發佈：{tag}（{date}）")
+    except Exception as e:  # GitHub 限制次數時也會查不到，不算打包有問題
+        lines.append(f"GitHub 最新發佈：查不到（{e}）")
     lines.append("結果：" + ("正常" if ok else "有問題"))
     with open(report, "w", encoding="utf-8") as f:
         f.write("\n".join(lines) + "\n")
@@ -319,7 +377,7 @@ class App:
         self.busy = False
         root.title(f"{APP_TITLE} {VERSION}")
         root.geometry("660x690")
-        root.minsize(520, 650)
+        root.minsize(520, 675)
         root.configure(bg=BG)
 
         family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
@@ -342,10 +400,13 @@ class App:
         frame.pack(fill="both", expand=True)
         tk.Label(frame, text=APP_TITLE, font=f["title"], bg=BG, fg=TEXT).pack(anchor="w")
         tk.Label(frame, text="在人聲五線譜的上下方標出簡譜數字。", font=f["body"], bg=BG, fg=MUTED).pack(anchor="w")
-        # 電腦版不會自動更新：寫出版本和日期，讓使用者跟網頁上的「最新版」比
-        tk.Label(frame, text=f"這是 {VERSION_DATE}的版本（{VERSION}），不會自動更新。\n"
-                             f"標得不對時，先到 {WEB} 看有沒有新版。",
-                 font=f["small"], bg=BG, fg=MUTED, justify="left").pack(side="bottom", anchor="w", pady=(8, 0))
+        # 視窗最下面寫版本和日期；打開時上網看有沒有新版，有的話換成提醒（show_update）
+        self.foot = tk.Frame(frame, bg=BG)
+        self.foot.pack(side="bottom", fill="x", pady=(8, 0))
+        self.version_label = tk.Label(self.foot, text=f"這是 {VERSION_DATE}的版本（{VERSION}），有新版時這裡會提醒。\n"
+                                                      f"標得不對時，先到 {WEB} 看有沒有新版。",
+                                      font=f["small"], bg=BG, fg=MUTED, justify="left")
+        self.version_label.pack(anchor="w")
 
         # 第一頁選設定、選譜的種類；第二頁顯示處理中、結果（一個畫面只做一件事）
         self.page_choose = tk.Frame(frame, bg=BG)
@@ -355,6 +416,7 @@ class App:
         self.show_page(self.page_choose)
 
         root.after(100, self.poll)
+        threading.Thread(target=self.check_update, daemon=True).start()
         if first_file:
             root.after(300, lambda: self.start(first_file))
 
@@ -710,6 +772,22 @@ class App:
                           ("打開列印用的", lambda: open_path(clean)),
                           ("打開所在資料夾", lambda: open_path(os.path.dirname(marked)))])
 
+    def check_update(self):
+        """背景執行緒：上網看有沒有新版（最多等 8 秒，不擋畫面）"""
+        found = newer_release()
+        if found:
+            self.q.put(("update", found))
+
+    def show_update(self, tag, date):
+        """視窗最下面換成新版提醒，按「下載新版」打開網頁的電腦版下載區"""
+        f = self.fonts
+        self.version_label.pack_forget()
+        bar = tk.Frame(self.foot, bg=WARN_BG, padx=12, pady=8, highlightthickness=1, highlightbackground=ORANGE)
+        bar.pack(fill="x")
+        FlatButton(bar, "下載新版", lambda: webbrowser.open(DOWNLOAD_PAGE), f["body"]).pack(side="right")
+        tk.Label(bar, text="有新版了，請重新下載", font=f["bold"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
+        tk.Label(bar, text=f"最新是 {date}的 {tag}", font=f["small"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
+
     # 背景執行緒的消息
 
     def poll(self):
@@ -724,6 +802,8 @@ class App:
                     self.show_status(f"處理中…（{int(fraction * 100)}%）", "busy", [(text, "body")])
                 elif kind == "done":
                     self.finish(*data)
+                elif kind == "update":
+                    self.show_update(*data)
                 elif kind == "scan-prepare":
                     self.show_status("第一次讀掃描的譜，準備辨識程式…", "busy", [
                         (f"〈{self.reading_name}〉", "body"),

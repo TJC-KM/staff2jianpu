@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.4，裡面一起包了讀掃描譜用的 Audiveris） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.5，裡面一起包了讀掃描譜用的 Audiveris） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -21,12 +21,13 @@
 | 網址 jianpu.liming-tjc.org 🔧 | Cloudflare 的 liming-tjc.org →「DNS」：CNAME 記錄，名稱 `jianpu`、目標 `tjc-km.github.io`、Proxy 狀態「僅限 DNS」（灰色雲）。GitHub 那邊是「Settings → Pages → Custom domain」，設定後會自動在 repo 產生 `CNAME` 檔 | DNS 記錄被刪 → 網址打不開。改成橘色雲（Proxy）→ GitHub 發不出 HTTPS 憑證，過期後網址會有安全警告。🚨 刪掉 `CNAME` 檔 → 網址失效，退回 tjc-km.github.io/staff2jianpu |
 | 強制 HTTPS 🔧 | 「Settings → Pages」勾「Enforce HTTPS」（設好網域、憑證發下來之後才能勾） | 有人打 http:// 開頭的網址時不會自動轉成安全連線 |
 | 網頁版更新 | 改好推上 `main` 就生效（約 1 分鐘；瀏覽器可能快取 10 分鐘，重新整理就好） | — |
-| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本）、`VERSION_DATE`（視窗最下面寫「這是某年某月某日的版本」）和 `index.html` 的 `#dl-version`（網頁下載區寫的最新版日期），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.3` → `git push origin v1.3`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。`VERSION_DATE`、`#dl-version` 沒改 → **靜默**：使用者比日期以為自己是最新版（或一直以為要重新下載）。圖檔、Audiveris 沒包進去或跑不起來 → 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
+| 桌面版打包 | 先改 `app_gui.py` 的 `VERSION`（視窗標題列顯示的版本）、`VERSION_DATE`（視窗最下面寫「這是某年某月某日的版本」）和 `index.html` 的 `#dl-version`（網頁下載區寫的最新版日期），commit、push，再推一個 `v` 開頭的標籤（例如 `git tag v1.3` → `git push origin v1.3`），GitHub Actions 會自動打包 Windows、Mac 兩版，放到 Releases。升降記號對照圖的圖檔用 `--add-data` 一起包進去；v1.2 起也下載 Audiveris（版本寫在 `build.yml` 的 `AUDIVERIS_VERSION`）放進去。打包完會用打包好的程式跑一次 `--check`（`app_gui.py` 的 `self_check()`）：對照圖在不在、Audiveris 找不找得到、跑不跑得起來、連不連得上網（檢查新版用，順便印出 GitHub 最新發佈的版本）。v1.5 起桌面版打開時問 GitHub 的 Releases 最新版（`newer_release()`），所以 Releases 一出現新版，v1.5 以後的舊版就會提醒，不用另外改什麼 | 沒推標籤就不會產生新的下載檔，大家用的還是舊版。`VERSION` 沒改 → 標題列的版本跟下載的對不上，問「用哪一版」時會搞錯。`VERSION_DATE`、`#dl-version` 沒改 → **靜默**：使用者比日期以為自己是最新版（或一直以為要重新下載）。標籤不是「v數字.數字」（例如 `v1.6-test`），或 Release 標成預先發佈（pre-release）→ **靜默**：舊版不會提醒有新版。圖檔、Audiveris 沒包進去或跑不起來、連不上網（憑證沒包進去）→ 打包失敗（「確認對照圖有包進去」「檢查打包好的程式」那兩步）；就算漏過，勾了對照圖時視窗會說「找不到升降記號對照圖的檔案」，點「掃描或拍照的 PDF」會說「這一版沒辦法讀掃描的譜」 |
 | 桌面版手動打包 | GitHub repo →「Actions → 打包桌面版 → Run workflow」，結果在該次執行頁面的 Artifacts（只保留 90 天）。main 上改到 `app_gui.py`、`staff2jianpu.py`、`scan2jianpu.py`、`requirements.txt`、對照圖、`build.yml` 也會自動打包檢查一次（不發 Release），推標籤前先看這次有沒有成功。檢查結果寫成執行頁面上的註記（notice），沒有管理權限也看得到 | — |
 
 - 2026-12-03 先決定桌面版停在 v1.0；同一天網頁版又改了好幾次讀譜程式（讀得到 MuseScore 2、Sibelius 等），負責人選擇發 v1.1 跟網頁版同步一次（也加上對照圖）
 - **桌面版加讀掃描譜**（2026-12-03 發 v1.2）：負責人「桌面版的好處是可以不用等冠勉，處裡完就好了 所以要加掃描功能。 最終讓user可以從網頁版下載。」Audiveris 原封不動包進桌面版，在使用者的電腦上辨識，不經過收件服務、派工記錄，也不存到雲端。打譜軟體那條路的修正還是先上網頁版（推上 GitHub 就更新），桌面版要發新版才會有
-- **電腦版寫出版本日期**（2026-12-03 v1.3）：負責人「電腦版本用說明文字提醒版本更新或用日期提示」。電腦版不會自動更新，視窗最下面寫「這是 2026 年 12 月 3 日的版本（v1.3），不會自動更新。標得不對時，先到 jianpu.liming-tjc.org 看有沒有新版。」，網頁下載區寫最新版的日期（`#dl-version`），使用者自己比。沒做自動檢查新版（要連網、多一段會出錯的程式）
+- **電腦版寫出版本日期**（2026-12-03 v1.3）：負責人「電腦版本用說明文字提醒版本更新或用日期提示」。電腦版不會自動更新，視窗最下面寫「這是 2026 年 12 月 3 日的版本（v1.3），不會自動更新。標得不對時，先到 jianpu.liming-tjc.org 看有沒有新版。」，網頁下載區寫最新版的日期（`#dl-version`），使用者自己比。當時沒做自動檢查新版（要連網、多一段會出錯的程式）
+- **桌面版有新版時提醒**（2026-12-04 v1.5）：負責人問「先了解一下，桌機版有辦法做連網更新嗎？」，列了三種做法（打開時提醒有新版、讀譜程式自動換新、整個程式自動下載替換）後，負責人說「做1就好」。打開時在背景問 GitHub API 最新發佈的版本（`RELEASE_API`，`newer_release()`），比自己新就把視窗最下面那行換成黃底提醒「有新版了，請重新下載」和「下載新版」按鈕（打開網頁的 `#desktop`）。不自動下載、不換程式。沒網路、逾時（8 秒）、GitHub 限制次數（同一個網路每小時 60 次）、回應看不懂都當作沒有新版，不跳錯誤。Mac 打包的程式找不到系統的憑證，用 certifi 帶的那份（`requirements.txt`，`https_context()`），Windows 用系統的；`--check` 會連一次網站，憑證有問題打包就失敗。提醒比原本那行高，視窗最小高度 650 → 675（不然最小時「不確定是哪一種？」那行會被擠掉）
 - 打包的做法 [程式]：
   - Windows 從 v1.2 起改成 onedir（一個資料夾，exe 旁邊有 `_internal`）：Audiveris 有 160 MB，onefile 每次開程式都要整包解開到暫存資料夾，太慢。Audiveris 用 `msiexec /a` 只解開不安裝，放在 `_internal\Audiveris\`；用的是主控台版（windowsConsole），`run_audiveris()` 用不開視窗的方式呼叫
   - 🚨 Windows 上 Audiveris（Java）的啟動程式讀不了「系統語言編碼」沒有的字：路徑有這種字就說「could not find java.dll」（2026-12-03 GitHub 的英文 Windows 打包檢查時遇到，程式資料夾叫「五線譜加簡譜」；這台中文 Windows 測簡體字的資料夾也一樣）。所以桌面版發現 Audiveris 的路徑用系統語言編碼寫不出來（`ansi_ok()`），第一次讀掃描的譜時把整個 Audiveris 資料夾（約 165 MB）複製到 `C:\ProgramData\Staff2Jianpu\audiveris-…`，之後都從那裡執行，畫面會顯示「第一次讀掃描的譜，準備辨識程式…」；暫存資料夾（在使用者名稱底下）寫不出來時也改用那裡的 `tmp`（`app_gui.py` 的 `runnable_audiveris()`、`ascii_temp()`）。中文 Windows 放在「五線譜加簡譜」資料夾寫得出來，不會複製。資料夾連結（junction）試過沒用：Java 會找回真正的路徑，一樣失敗。使用者電腦上多出這個資料夾是正常的，刪掉下次會再複製；程式搬家或換版本後，原來那份會自動刪掉
@@ -129,6 +130,7 @@
 - **掃描、拍照的譜**：沒有音符資料，只能加對照圖。另一支程式 `scan2jianpu.py` 正在試作，見下面「掃描的譜（試作中）」
 - **對照圖可能很小**：左上角空位矮的譜（標題下面馬上接作曲者），圖只有約 5 公分寬
 - **人聲判斷錯**：只能用命令列的 `--vocal` 指定，網頁上沒有這個選項
+- **桌面版的新版提醒**：v1.4 以前的沒有，要靠使用者自己比日期；v1.5 起沒網路，或同一個網路一小時內打開超過 60 次（GitHub 的限制）時也不會提醒
 
 ## 為什麼這樣寫 [維護]
 
@@ -337,7 +339,7 @@ python tests/compare.py --values _test/測試-感謝譜.pdf _test/標準結果/�
 
 - 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
-- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到。打包後的程式要推標籤讓 GitHub 打包，自己電腦沒有打包的環境
+- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。打包後的程式要推標籤讓 GitHub 打包，自己電腦沒有打包的環境
 - 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版，本機 `.venv` 也是這版）、2.2（桌面版，`requirements.txt`）。換了其中一邊的版本，或改了讀譜的程式，兩個版本都要跑一次回歸測試：本機另外建一個裝 2.2 的 venv，用它的 python 跑 `tests/regress.py`。只跑一個版本看不出差別（以前就是這樣，兩邊結果從第一版起不一樣都沒發現，見「怎麼讀譜」的踩過的坑）

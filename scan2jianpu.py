@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -52,7 +53,8 @@ def run_audiveris(exe, pdf, log, timeout=None):
     頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
     .omr 的座標是照頁面比例換回原檔的，不受影響。
     timeout（秒）：超過就停掉 Audiveris，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）"""
-    with tempfile.TemporaryDirectory() as tmp:
+    tmp = tempfile.mkdtemp()
+    try:
         src = os.path.join(tmp, "score.pdf")
         doc = fitz.open(pdf)
         if any(not 300 <= page.rect.width <= 1000 for page in doc):
@@ -74,6 +76,21 @@ def run_audiveris(exe, pdf, log, timeout=None):
             return None
         with open(omr, "rb") as f:
             return f.read()
+    finally:
+        remove_temp(tmp)
+
+
+def remove_temp(folder):
+    """刪掉辨識用的暫存資料夾。防毒軟體在掃剛寫好的檔案（Audiveris 的 .log）時會鎖住一下，
+    刪不掉（WinError 32）就等一秒再試；試 5 次還不行就留著，不影響辨識結果"""
+    for _ in range(5):
+        try:
+            shutil.rmtree(folder)
+            return
+        except FileNotFoundError:
+            return
+        except OSError:
+            time.sleep(1)
 
 
 def user_notes(lines):

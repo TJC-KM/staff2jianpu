@@ -9,6 +9,7 @@
   - 不是這次要改的譜也變了（尤其數字變少、完成訊息變了），就是改壞了，先修程式
   - 是這次刻意改的：看圖核對新結果是對的，跟使用者說哪幾份變了、為什麼，再跑 `--update`，`tests/expected.json` 跟程式放同一個 commit
 - 回報給使用者時寫出測試結果（幾份相同、幾份不同），不要只說「測過了」
+- 重大改版（Audiveris 換版本；改到判斷人聲、調號、音高、連結線、分聲部；換 PyMuPDF）還要跑成績單 `tests/accuracy.py`（MAINTENANCE.md「重大改版：成績單」），回報標對率、要手寫、每 100 個數字錯幾個，跟成績紀錄的上一次比。測試個案（`tests/cases.json`）由負責人跟 AI 說要換哪些，AI 來改
 - 改到 `worker.js`、`index.html` 還要在本機測網頁版（MAINTENANCE.md「改程式之後怎麼確認」），測試時攔掉存檔服務（`script.google.com`），不要把測試譜存進教會雲端
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`，commit 之前跑 `.venv/Scripts/python -X utf8 tests/scan_queue_test.py`，全部 OK 才能 commit
 - 不要拿正式的掃描收件服務測試（測試譜會存進教會雲端、還會發 LINE、寄信）；要測正式的先問負責人，用負責人自己的名字和信箱

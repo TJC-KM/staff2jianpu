@@ -325,23 +325,26 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 python tests/regress.py
 ```
 
-- 把 `_test/` 裡每一份譜重標一次，跟 `tests/expected.json`（上次認可的結果）比：結果分類（標得出來、掃描的譜…）、數字個數、完成訊息（人聲譜表、轉調、小節號）、每個數字和點的位置（指紋）。17 份約 15 秒。回歸測試用「彩色、數字」標（`signature()` 靠顏色分出標上去的字），藍色、英文字只換顏色和字，用 `tests/scan_queue_test.py` 確認有傳到（英文字比數字寬，排的位置可能差一點，不在回歸測試裡）
+- 把 `_test/原稿/` 裡每一份譜重標一次，跟 `tests/expected.json`（上次認可的結果）比：結果分類（標得出來、掃描的譜…）、數字個數、完成訊息（人聲譜表、轉調、小節號）、每個數字和點的位置（指紋）。17 份約 15 秒。回歸測試用「彩色、數字」標（`signature()` 靠顏色分出標上去的字），藍色、英文字只換顏色和字，用 `tests/scan_queue_test.py` 確認有傳到（英文字比數字寬，排的位置可能差一點，不在回歸測試裡）
 - 全部「相同」才 commit。有「不同」會列出差在哪；只跑幾份：`python tests/regress.py 感謝 祢曾說`（檔名含這些字的）
 - 刻意修正造成的不同：把譜印出來逐小節核對，確認新結果才是對的，再跑 `python tests/regress.py --update` 存成新標準，`tests/expected.json` 跟程式放同一個 commit。不是這次要改的譜也變了（尤其數字變少），就是改壞了，先修程式
-- 新增測試譜：放進 `_test/`，跑 `python tests/regress.py --update 新譜的檔名`，只會把那一份加進標準
+- 新增測試譜：放進 `_test/原稿/`，跑 `python tests/regress.py --update 新譜的檔名`，只會把那一份加進標準
 - `--update` 也會把標好的譜存到 `_test/標準結果/`（不進版控），之後指紋不同時會列出是哪一頁、哪個位置的數字不一樣。換一台電腦沒有這個資料夾：程式還沒改之前先跑一次，全部相同再跑 `--update` 就有了
-- 測試用的譜：從雲端「02.詩譜」拿（網頁版存的，標得出來、標不出來的都有），放在 repo 裡的 `_test/`（有著作權，不進版控），檔名不要改。2026-12-03 有 17 份：標得出來 8 份、掃描的譜 8 份、讀不到音符 1 份（曠野裏，用列印存的 PDF）
+- 測試用的譜：從雲端「02.詩譜」拿（網頁版存的，標得出來、標不出來的都有），放在 repo 裡的 `_test/`（有著作權，不進版控）。2026-12-03 有 17 份：標得出來 8 份、掃描的譜 8 份、讀不到音符 1 份（曠野裏，用列印存的 PDF）。`_test/` 底下分三個資料夾（2026-12-04 起；另一台電腦的譜如果還直接放在 `_test/` 底下，要照樣搬進去，不然回歸測試會說「缺檔」）：
+  - `原稿/`：測試譜的原檔，檔名不要改
+  - `辨識檔/`：掃描的譜跑過 Audiveris 留下的「原檔名-辨識.omr」。`tests/scan_queue_test.py` 讀這裡的，用 `scan2jianpu.py --omr` 重標也是幾秒就好，不用每次重跑 Audiveris
+  - `標準結果/`：`--update` 存的標好的譜（見上一點）
 - 想看走了哪條路：`python staff2jianpu.py 譜.pdf --debug` 會多印一行「讀法」，看有沒有走到退路
 
 **只改了擺放位置**（例如 `GAP`、對齊方式）時，指紋一定會不同，改用 `tests/compare.py --values` 跟標準結果比：只比每個數字、升降記號、點標的內容，位置在同一個音附近就算對到。確認音高沒變再 `--update`。
 
 ```
-python tests/compare.py --values _test/測試-感謝譜.pdf _test/標準結果/測試-感謝譜.pdf
+python tests/compare.py --values _test/原稿/測試-感謝譜.pdf _test/標準結果/測試-感謝譜.pdf
 ```
 
 - 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
-- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。打包後的程式要推標籤讓 GitHub 打包，自己電腦沒有打包的環境
+- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/原稿/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。打包後的程式要推標籤讓 GitHub 打包，自己電腦沒有打包的環境
 - 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版，本機 `.venv` 也是這版）、2.2（桌面版，`requirements.txt`）。換了其中一邊的版本，或改了讀譜的程式，兩個版本都要跑一次回歸測試：本機另外建一個裝 2.2 的 venv，用它的 python 跑 `tests/regress.py`。只跑一個版本看不出差別（以前就是這樣，兩邊結果從第一版起不一樣都沒發現，見「怎麼讀譜」的踩過的坑）

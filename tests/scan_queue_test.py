@@ -1,5 +1,5 @@
 """掃描的譜排隊處理的測試：假的收件服務（gas_mock.js 跑真的 gas-scan/Code.js）＋ scan_queue.py。
-鑰匙（keyring）、寄信（smtplib）、Audiveris 都攔掉，不會連到 Google、不會寄信；Audiveris 改讀 _test 裡現成的 .omr。
+鑰匙（keyring）、寄信（smtplib）、Audiveris 都攔掉，不會連到 Google、不會寄信；Audiveris 改讀 _test/辨識檔/ 裡現成的 .omr。
 要有 node。用法：python tests/scan_queue_test.py（約 1 分鐘）"""
 import base64
 import email
@@ -121,7 +121,8 @@ def state():
 
 
 try:
-    T = os.path.join(repo, "_test")
+    T = os.path.join(repo, "_test", "原稿")
+    OMR = os.path.join(repo, "_test", "辨識檔")
     good = os.path.join(T, "傳救恩到遙遠之地.pdf")
     good2 = os.path.join(T, "攜手同行.pdf")
     vector = os.path.join(T, "測試-感謝譜.pdf")
@@ -171,9 +172,9 @@ try:
     t = head.index("收件時間") + 1
     check(all(s["formats"].get(f"{r},{t}") == "yyyy/MM/dd HH:mm" for r in range(2, 8)), "收件時間顯示到分鐘")
 
-    print("電腦處理（Audiveris 用 _test 裡現成的 .omr）")
-    omrs = {os.path.getsize(good): os.path.join(T, "傳救恩到遙遠之地-辨識.omr"),
-            os.path.getsize(good2): os.path.join(T, "攜手同行-辨識.omr")}
+    print("電腦處理（Audiveris 用 _test/辨識檔/ 裡現成的 .omr）")
+    omrs = {os.path.getsize(good): os.path.join(OMR, "傳救恩到遙遠之地-辨識.omr"),
+            os.path.getsize(good2): os.path.join(OMR, "攜手同行-辨識.omr")}
 
     def fake_audiveris(exe, src, log, timeout=None):
         assert timeout and timeout > 120
@@ -247,7 +248,7 @@ try:
 
     print("電腦都有把握（沒有橘色記號）的譜")
     calm = os.path.join(T, "一生約定.pdf")
-    omrs[os.path.getsize(calm)] = os.path.join(T, "一生約定-辨識.omr")
+    omrs[os.path.getsize(calm)] = os.path.join(OMR, "一生約定-辨識.omr")
     sent.clear()
     submit(calm, lineName="王小明", email="e@example.com", chart=True)
     scan_queue.cmd_run(A())
@@ -262,7 +263,7 @@ try:
 
     print("第一頁左上角沒有空位放對照圖")
     full = os.path.join(T, "THE LORD BLESS YOU AND KEEP YOU.pdf")
-    omrs[os.path.getsize(full)] = os.path.join(T, "THE LORD BLESS YOU AND KEEP YOU-辨識.omr")
+    omrs[os.path.getsize(full)] = os.path.join(OMR, "THE LORD BLESS YOU AND KEEP YOU-辨識.omr")
     sent.clear()
     r = submit(full, lineName="王小明", email="f@example.com", chart=True)
     check(r["ok"], f"送件：{r}")

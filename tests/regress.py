@@ -5,7 +5,7 @@
   python tests/regress.py 感謝 祢曾說  只跑檔名含這些字的
   python tests/regress.py --update   確認這次的改變是對的之後，把現在的結果存成新的標準
 
-測試譜放在 _test/（有著作權，不進 git）：從教會共用雲端「02.詩譜」資料夾複製過來，檔名不要改。
+測試譜放在 _test/原稿/（有著作權，不進 git）：從教會共用雲端「02.詩譜」資料夾複製過來，檔名不要改。
 tests/expected.json 只記數字個數、訊息和指紋，不含譜的內容，所以可以放進 repo。
 --update 時也會把標好的譜存到 _test/標準結果/，之後結果不同時可以列出差在哪幾個數字（只有這台電腦有）。
 """
@@ -22,8 +22,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import staff2jianpu  # noqa: E402
 from compare import signature  # noqa: E402
 
-TEST_DIR = os.path.join(ROOT, "_test")
-REF_DIR = os.path.join(TEST_DIR, "標準結果")
+TEST_DIR = os.path.join(ROOT, "_test", "原稿")
+REF_DIR = os.path.join(ROOT, "_test", "標準結果")
 EXPECTED = os.path.join(os.path.dirname(os.path.abspath(__file__)), "expected.json")
 
 
@@ -91,7 +91,7 @@ def main():
             src = os.path.join(TEST_DIR, name)
             if not os.path.exists(src):
                 counts["缺檔"] += 1
-                print(f"缺檔  {name}：_test/ 裡沒有這份，從共用雲端「02.詩譜」複製過來")
+                print(f"缺檔  {name}：_test/原稿/ 裡沒有這份，從共用雲端「02.詩譜」複製過來")
                 continue
             out = os.path.join(tmp, "out.pdf")
             if os.path.exists(out):

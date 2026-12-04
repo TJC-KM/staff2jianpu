@@ -478,18 +478,34 @@ def piano_at_bottom(sheets):
                for system in sheet.root.iter("system") if part_staves(system))
 
 
+def brace_over_bottom(system, staves):
+    """Audiveris 認到大括號框住這一行最下面 3 條以上的譜表（例如鋼琴上面多一條旋律），卻沒把鋼琴合成兩條一組"""
+    ids = [s.get("id") for s in staves]
+    for group in system.iter("part-group"):
+        first = group.get("first-staff")
+        if group.get("symbol") == "brace" and group.get("last-staff") == ids[-1] and first in ids:
+            if len(ids) - ids.index(first) >= 3:
+                return True
+    return False
+
+
 def vocal_staves(system, override, piano_below):
     """人聲譜表 [(第幾條, staff 元素)]：只有一條譜表的聲部（鋼琴是兩條一組）。override = 每一行第幾個譜表（從 1 起算）。
-    Audiveris 偶爾漏認鋼琴的大括號，兩條拆成兩個聲部：整份別的行最下面是鋼琴，這一行卻全是單條、又有 3 條以上時，
-    最下面兩條當鋼琴。回傳第二個值表示有沒有用到這條退路。"""
+    這一行全是單條、又有 3 條以上時，有兩條退路把最下面兩條當鋼琴：
+    - 整份別的行最下面是鋼琴（Audiveris 偶爾漏認某一行鋼琴的大括號，兩條拆成兩個聲部）
+    - 大括號框住最下面 3 條以上（Audiveris 認到了大括號，卻沒把鋼琴合成一組）
+    回傳第二個值是用到哪條退路："別行"、"大括號"，沒用到是空字串。"""
     parts = part_staves(system)
     staves = [s for p in parts for s in p]
     if override:
-        return [(i, s) for i, s in enumerate(staves) if i + 1 in override], False
-    if piano_below and len(staves) >= 3 and all(len(p) == 1 for p in parts):
-        return list(enumerate(staves[:-2])), True
+        return [(i, s) for i, s in enumerate(staves) if i + 1 in override], ""
+    if len(staves) >= 3 and all(len(p) == 1 for p in parts):
+        if piano_below:
+            return list(enumerate(staves[:-2])), "別行"
+        if brace_over_bottom(system, staves):
+            return list(enumerate(staves[:-2])), "大括號"
     singles = {id(p[0]) for p in parts if len(p) == 1}
-    return [(i, s) for i, s in enumerate(staves) if id(s) in singles], False
+    return [(i, s) for i, s in enumerate(staves) if id(s) in singles], ""
 
 
 def page_zoom(page):
@@ -562,6 +578,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         else:
             log(f"第 {pi + 1} 頁：Audiveris 認不出樂譜，這頁沒有標")
     piano_below = piano_at_bottom(sheets)
+    brace_lines = []  # 用「大括號」退路的行在第幾頁（整份常常每行都是，最後只寫一句）
     for pi, page in enumerate(doc):
         p = {"page": page, "vocal": [], "work": [], "systems": []}
         pages.append(p)
@@ -572,9 +589,11 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         for sys_no, system in enumerate(sheet.root.iter("system")):
             bars = sheet.measures(system)
             line = []
-            chosen, no_brace = vocal_staves(system, vocal_override, piano_below)
-            if no_brace:
+            chosen, fallback = vocal_staves(system, vocal_override, piano_below)
+            if fallback == "別行":
                 log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：沒認到鋼琴的大括號，照其他行把最下面兩條當鋼琴，請核對")
+            elif fallback == "大括號":
+                brace_lines.append(pi + 1)
             for role, (idx, s) in enumerate(chosen):
                 st = build_staff(sheet, s, bars, sys_no, idx)
                 if ink is None:
@@ -607,6 +626,9 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 for st in line:
                     log(f"p{pi + 1} 行{sys_no + 1} 譜表{st.idx + 1} 譜號={[c for _, c in st.clefs]} "
                         f"調號={[(round(x), t) for x, _, t in st.keys]} 小節={len(bars)} 符頭={len(st.notes)}")
+    if brace_lines:
+        where = "、".join(str(pg) for pg in sorted(set(brace_lines)))
+        log(f"大括號框住 3 條以上的譜表，最下面兩條當成鋼琴、沒有標：{len(brace_lines)} 行（第 {where} 頁），請核對")
     vocal_count = sum(len(p["vocal"]) for p in pages)
     log(f"人聲譜表：{vocal_count} 條" + ("（依 --vocal 指定）" if vocal_override else "（只有一條譜表的聲部）"))
 

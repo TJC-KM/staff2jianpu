@@ -15,6 +15,7 @@ Audiveris 是 Java 程式，只能在電腦上跑（網頁版不行），目前�
 跑完會在結果旁邊留一份「原檔名-辨識.omr」：認錯的音可以用 Audiveris 打開修正、存檔，再用 --omr 重標。
 """
 import argparse
+import io
 import os
 import re
 import shutil
@@ -32,6 +33,11 @@ from staff2jianpu import (KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, St
                           mark_text, match_line_break_ties, measures, part_color, part_of)
 
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
+DOTTED_SHARE = 0.35  # 認到的符頭有這麼多是灰色網點（裡面夾白點），沒勾塗黑時提醒可以勾
+NEW_HEAD_GRADE = 0.5  # 塗黑後才認到的符頭，形狀的把握（grade）要這麼多才用：拍號的數字會被當成 0.2～0.48 的空心符頭
+DOT_EDGE = 0.5  # 形狀的把握不夠、原圖那裡黑白交界又佔這麼多以上（細的灰色網點）的符頭還是用：網點的音 0.7～0.85，數字、譜號、升降記號 0.34 以下
+NEW_CLEF_CTX = 0.9  # 塗黑後才認到的譜號，把握（ctx-grade）要這麼多才用：真的譜號 0.93 以上，認錯的 0.55～0.76
+FILL_GAIN = 0.01  # 塗黑後有把握的符頭要多這個比例才用：只多一點點的是 Audiveris 每次認法不同，換了不一定比較好
 RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
 NOTICE = "掃描辨識的簡譜，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
 NOTICE_CLEAN = "掃描辨識的簡譜，可能有錯，請對照五線譜確認。"
@@ -48,11 +54,14 @@ def find_audiveris(given):
     return None
 
 
-def run_audiveris(exe, pdf, log, timeout=None):
+def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None):
     """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
     頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
     .omr 的座標是照頁面比例換回原檔的，不受影響。
-    timeout（秒）：超過就停掉 Audiveris，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）"""
+    fill：符頭是灰色網點印的，Audiveris 會當成空心音符或整個漏掉。勾了就把網點塗黑再認一次，
+    有把握的符頭多 FILL_GAIN 以上才用塗黑的結果。沒勾時照原本只認一次，網點印的譜用 log 說 hint（給 None 就不說）。
+    timeout（秒）：每次跑 Audiveris 超過就停掉，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）；
+    塗黑那次超過時間就用第一次的結果"""
     tmp = tempfile.mkdtemp()
     try:
         src = os.path.join(tmp, "score.pdf")
@@ -67,18 +76,377 @@ def run_audiveris(exe, pdf, log, timeout=None):
         else:
             shutil.copyfile(pdf, src)
         log("Audiveris 辨識中（每頁約 20 秒）…")
-        # Audiveris.exe 是主控台程式：排程用 pythonw 跑時沒有主控台，不加這個會跳出黑色視窗
-        no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-        subprocess.run([exe, "-batch", "-transcribe", "-save", "-output", tmp, "--", src],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout,
-                       creationflags=no_window)
-        omr = os.path.join(tmp, "score.omr")
-        if not os.path.exists(omr):
+        omr = audiveris_once(exe, src, timeout)
+        if omr is None:
             return None
-        with open(omr, "rb") as f:
-            return f.read()
+        if not fill:
+            if hint and dotted_share(src, omr) >= DOTTED_SHARE:
+                log(hint)
+            return omr
+        log("把音符的網點塗黑，再辨識一次（每頁約 20 秒）…")
+        filled = os.path.join(tmp, "filled", "score.pdf")
+        fill_dots(src, filled)
+        try:
+            again = audiveris_once(exe, filled, timeout)
+        except subprocess.TimeoutExpired:
+            log("塗黑後辨識太久，用第一次的結果")
+            return omr
+        if again is None or sure_heads(again) <= sure_heads(omr) * (1 + FILL_GAIN):
+            log("塗黑後沒有認到比較多音，用第一次的結果")
+            return omr
+        log("塗黑後認到的音比較多，用塗黑後的結果")
+        return merge_filled(omr, again, src)
     finally:
         remove_temp(tmp)
+
+
+def audiveris_once(exe, src, timeout):
+    """Audiveris 認一次 src（檔名要是 score.pdf），.omr 存在同一個資料夾；認不出來回傳 None"""
+    folder = os.path.dirname(src)
+    # Audiveris.exe 是主控台程式：排程用 pythonw 跑時沒有主控台，不加這個會跳出黑色視窗
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    subprocess.run([exe, "-batch", "-transcribe", "-save", "-output", folder, "--", src],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout,
+                   creationflags=no_window)
+    omr = os.path.join(folder, "score.omr")
+    if not os.path.exists(omr):
+        return None
+    with open(omr, "rb") as f:
+        return f.read()
+
+
+def omr_items(omr, tag="head"):
+    """.omr 裡每一頁的符頭（或 tag 指定的東西，例如 clef）：[(第幾頁（從 0 算）, 圖寬, 元素)]"""
+    z = zipfile.ZipFile(io.BytesIO(omr))
+    out = []
+    for name in z.namelist():
+        m = re.match(r"sheet#(\d+)/sheet#\d+\.xml$", name)
+        if not m:
+            continue
+        root = ET.fromstring(z.read(name))
+        picture = root.find(".//picture")
+        if picture is None:
+            continue
+        for el in root.iter(tag):
+            if el.find("bounds") is not None:
+                out.append((int(m.group(1)) - 1, float(picture.get("width")), el))
+    out.sort(key=lambda item: item[0])
+    return out
+
+
+def sure_heads(omr):
+    """Audiveris 有把握（不用圈起來）的符頭有幾個"""
+    count = 0
+    for _, _, h in omr_items(omr):
+        if float(h.get("ctx-grade") or h.get("grade") or 1) >= LOW_GRADE:
+            count += 1
+    return count
+
+
+def merge_filled(first, again, pdf=None):
+    """塗黑後的 .omr 跟第一次的比對，回傳改過的塗黑結果：
+    - 塗黑後才認到、Audiveris 又沒把握的符頭拿掉（拍號數字的圈圈會被當成空心符頭，形狀的把握很低）；
+      形狀的把握不夠、但原圖（pdf，給 None 就不看）那裡是細的灰色網點的留著
+    - 同一顆符頭兩次認的高低不同，用形狀的把握（grade）比較高的那次
+    - 塗黑後貼在第一次的符頭旁邊、高低不同又沒把握的拿掉（第一次那顆塗黑後也認到了，這顆多半是臨時記號、
+      符桿的一段被當成符頭）
+    - 第一次認到的全音符，塗黑後附近沒有符頭的補回去（全音符塗黑後反而常認不到）
+    - 譜號用第一次認的（低音譜號塗黑後常認不到）：塗黑後才有的譜號，Audiveris 很有把握才留"""
+    old = {}
+    for pi, width, h in omr_items(first):
+        x, y, w, hh = bounds(h)
+        whole = (h.get("shape") or "").startswith("WHOLE")
+        old.setdefault(pi, {"heads": [], "clefs": []})["heads"].append(
+            dict(x=x / width, y=y / width, w=w / width, h=hh / width, cx=(x + w / 2) / width, cy=(y + hh / 2) / width,
+                 pitch=h.get("pitch"), shape=h.get("shape"), grade=float(h.get("grade") or 1),
+                 ctx=float(h.get("ctx-grade") or h.get("grade") or 1), xml=ET.tostring(h) if whole else None))
+    for pi, width, c in omr_items(first, "clef"):
+        x, y, w, hh = bounds(c)
+        old.setdefault(pi, {"heads": [], "clefs": []})["clefs"].append(
+            dict(x=x / width, y=y / width, w=w / width, h=hh / width, xml=ET.tostring(c)))
+    doc = fitz.open(pdf) if pdf else None
+    src = zipfile.ZipFile(io.BytesIO(again))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in src.infolist():
+            data = src.read(item.filename)
+            m = re.match(r"sheet#(\d+)/sheet#\d+\.xml$", item.filename)
+            if m:
+                pi = int(m.group(1)) - 1
+                ink = page_ink(doc[pi]) if doc is not None and pi < doc.page_count else None
+                data = merge_page(data, old.get(pi, {"heads": [], "clefs": []}), ink)
+            out.writestr(item, data)
+    if doc is not None:
+        doc.close()
+    return buf.getvalue()
+
+
+def merge_page(xml, old, ink=None):
+    """一頁的 XML 照 merge_filled 的規則改。old：第一次的符頭（heads）、譜號（clefs），位置、大小都除以圖寬；
+    ink：原圖這一頁（page_ink()），None 就不看原圖"""
+    root = ET.fromstring(xml)
+    picture = root.find(".//picture")
+    if picture is None:
+        return xml
+    width = float(picture.get("width"))
+    page = FilledPage(root, width)
+    removed, renamed = merge_clefs(root, width, page, old["clefs"])  # 拿掉的 id（符頭的下面再加）、換成第一次的譜號
+    heads = []  # 塗黑後的符頭，位置、大小都除以圖寬
+    for inters in root.iter("inters"):
+        for h in inters.findall("head"):
+            x, y, w, hh = bounds(h)
+            heads.append(dict(inters=inters, el=h, cx=(x + w / 2) / width, cy=(y + hh / 2) / width,
+                              w=w / width, h=hh / width, pitch=h.get("pitch")))
+    for f in heads:
+        h = f["el"]
+        grade = float(h.get("grade") or 1)
+        around = [o for o in old["heads"] if abs(f["cx"] - o["cx"]) < f["h"] and abs(f["cy"] - o["cy"]) < f["h"]]
+        others = [g for g in heads if g is not f and g["el"].get("id") not in removed]
+        if not around:
+            drop = float(h.get("ctx-grade") or grade) < LOW_GRADE or (
+                grade < NEW_HEAD_GRADE and not dotted_head(ink, width, h))
+        else:
+            drop = grade < NEW_HEAD_GRADE and all(
+                o["pitch"] != f["pitch"] and any(g["pitch"] == o["pitch"] and same_spot(g, o) for g in others)
+                for o in around)
+        if drop:
+            f["inters"].remove(h)
+            removed.add(h.get("id"))
+            page.changed = True
+            continue
+        # 同一顆：位置差不到半個符頭，而且兩邊附近都只有這一顆（和弦裡挨在一起的音不換）
+        same = [o for o in around if same_spot(f, o)]
+        if len(same) != 1:
+            continue
+        o = same[0]
+        if [g for g in others if same_spot(g, o)]:
+            continue
+        if o["pitch"] == f["pitch"] or o["grade"] <= grade or o["ctx"] < LOW_GRADE:
+            continue
+        h.set("pitch", o["pitch"])
+        h.set("shape", o["shape"])
+        h.set("grade", f"{o['grade']:.3f}")
+        h.set("ctx-grade", f"{o['ctx']:.3f}")
+        box = h.find("bounds")
+        for key in ("x", "y", "w", "h"):
+            box.set(key, str(round(o[key] * width)))
+        page.changed = True
+    kept = [g for g in heads if g["el"].get("id") not in removed]
+    for o in old["heads"]:
+        if o["xml"] is not None and not any(same_spot(g, o) for g in kept):
+            page.put(o)
+    if not page.changed:
+        return xml
+    fix_references(root, removed, renamed, page.next_id - 1)
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def fix_references(root, removed, renamed, last_id):
+    """拿掉、換掉的東西，頁面上其他記著它編號的地方跟著改，Audiveris 打開合併後的 .omr 才不會出錯：
+    關聯連到拿掉的就刪、連到換掉的改成新的；譜表的符頭清單（notes）、行頭和小節的譜號（clef、clefs）也一樣。
+    last_id：補進來的東西用到的最大編號，Audiveris 之後從這裡往下編"""
+    for relations in root.iter("relations"):
+        for r in relations.findall("relation"):
+            for end in ("source", "target"):
+                if r.get(end) in renamed:
+                    r.set(end, renamed[r.get(end)])
+            if r.get("source") in removed or r.get("target") in removed:
+                relations.remove(r)
+    parent = {child: el for el in root.iter() for child in el}
+    for el in list(root.iter()):
+        text = (el.text or "").strip()
+        if el.tag not in ("notes", "clef", "clefs") or len(el) or not re.fullmatch(r"\d+( \d+)*", text):
+            continue
+        ids = []
+        for i in text.split():
+            if i in renamed:
+                ids.append(renamed[i])
+            elif i not in removed:
+                ids.append(i)
+        if ids:
+            el.text = " ".join(ids)
+        else:
+            parent[el].remove(el)
+    sheet = root if root.get("last-persistent-id") else root.find(".//*[@last-persistent-id]")
+    if sheet is not None and int(sheet.get("last-persistent-id")) < last_id:
+        sheet.set("last-persistent-id", str(last_id))
+
+
+def same_spot(f, o):
+    """塗黑後的符頭 f 跟第一次的 o 是同一顆：左右差不到寬的六成、上下差不到高的八成"""
+    return abs(f["cx"] - o["cx"]) < 0.6 * max(f["w"], o["w"]) and abs(f["cy"] - o["cy"]) < 0.8 * f["h"]
+
+
+class FilledPage:
+    """塗黑後的一頁：第一次認的東西（符頭、譜號）照位置找它在哪條譜表、放進來（塗黑後譜表的編號可能不同）"""
+
+    def __init__(self, root, width):
+        self.width = width
+        self.changed = False
+        self.staves = []  # (所在的 inters, 譜表 id, 左, 右, 最上面那條線, 最下面那條線)，都除以圖寬
+        self.notes = {}  # 譜表 id → 這條譜表的符頭清單（notes），補回的符頭要加進去
+        for system in root.iter("system"):
+            inters = system.find("sig/inters")
+            if inters is None:
+                continue
+            for st in system.iter("staff"):
+                lines = st.find("lines")
+                if lines is None or not st.get("left"):
+                    continue
+                ys = [sum(float(p.get("y")) for p in ln.findall("point")) / len(ln.findall("point"))
+                      for ln in lines.findall("line")]
+                self.staves.append((inters, st.get("id"), float(st.get("left")) / width,
+                                    float(st.get("right")) / width, ys[0] / width, ys[-1] / width))
+                if st.find("notes") is not None:
+                    self.notes[st.get("id")] = st.find("notes")
+        self.next_id = max([int(el.get("id")) for el in root.iter() if (el.get("id") or "").isdigit()] + [0]) + 1
+
+    def staff_of(self, o):
+        """o 在哪條譜表：(inters, 譜表 id)，找不到是 None。
+        加線上的音會在五線外面，上下各放寬一個譜表高，找最近的那條"""
+        cx, cy = o["x"] + o["w"] / 2, o["y"] + o["h"] / 2
+        best, gap = None, None
+        for inters, sid, left, right, top, bottom in self.staves:
+            if not left - o["w"] <= cx <= right:
+                continue
+            away = max(top - cy, cy - bottom, 0)
+            if away <= bottom - top and (gap is None or away < gap):
+                best, gap = (inters, sid), away
+        return best
+
+    def put(self, o):
+        """把 o 放進它所在的譜表，回傳新的編號；找不到譜表回傳 None"""
+        spot = self.staff_of(o)
+        if spot is None:
+            return None
+        el = ET.fromstring(o["xml"])
+        el.tail = None
+        el.set("staff", spot[1])
+        new_id = str(self.next_id)
+        el.set("id", new_id)
+        self.next_id += 1
+        box = el.find("bounds")
+        for key in ("x", "y", "w", "h"):
+            box.set(key, str(round(o[key] * self.width)))
+        spot[0].append(el)
+        notes = self.notes.get(spot[1])
+        if el.tag == "head" and notes is not None:
+            notes.text = ((notes.text or "").strip() + " " + new_id).strip()
+        self.changed = True
+        return new_id
+
+
+def merge_clefs(root, width, page, old):
+    """merge_page 的譜號部分：第一次的譜號放進塗黑後的頁面，塗黑後跟它重疊的譜號拿掉；
+    塗黑後才有的譜號，ctx 低於 NEW_CLEF_CTX 也拿掉。
+    回傳 (拿掉的譜號 id, {拿掉的 id: 蓋在它上面、第一次那個譜號的新 id})"""
+    placed = [o for o in old if page.staff_of(o)]
+    removed = set()
+    covered = {}  # 拿掉的譜號 id → 蓋在它上面的是 placed 的第幾個
+    for inters in root.iter("inters"):
+        for c in inters.findall("clef"):
+            x, y, w, h = (v / width for v in bounds(c))
+            hit = [o for o in placed
+                   if x < o["x"] + o["w"] and o["x"] < x + w and y < o["y"] + o["h"] and o["y"] < y + h]
+            if hit or float(c.get("ctx-grade") or c.get("grade") or 0) < NEW_CLEF_CTX:
+                inters.remove(c)
+                removed.add(c.get("id"))
+                if hit:
+                    covered[c.get("id")] = placed.index(hit[0])
+                page.changed = True
+    new_ids = [page.put(o) for o in placed]
+    renamed = {}
+    for clef_id, n in covered.items():
+        renamed[clef_id] = new_ids[n]
+    return removed, renamed
+
+
+def dotted_share(pdf, omr, limit=400):
+    """認到的符頭有幾成是網點：符頭裡面（縮成七成的橢圓）有四成到九成是墨。
+    實心的符頭九成以上是墨，空心的（二分音符）四成以下。符頭很多時平均抽 400 個量"""
+    heads = omr_items(omr)
+    if not heads:
+        return 0
+    step = max(1, len(heads) // limit)
+    doc = fitz.open(pdf)
+    dotted = measured = 0
+    page_no, ink = None, None
+    for pi, width, h in heads[::step]:
+        if pi >= doc.page_count:
+            continue
+        if pi != page_no:
+            ink = page_ink(doc[pi])
+            page_no = pi
+        looks = head_look(ink, ink.shape[1] / width, h)
+        if looks is None:
+            continue
+        measured += 1
+        if 0.4 <= looks[0] < 0.9:
+            dotted += 1
+    doc.close()
+    return dotted / measured if measured else 0
+
+
+def page_ink(page):
+    """一頁畫成 A4 寬 300 dpi 的黑白圖（暗於 128 的算黑）：True 是墨"""
+    page.remove_rotation()
+    zoom = 2480 / page.rect.width
+    pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY)
+    return np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w) < 128
+
+
+def head_look(ink, scale, h):
+    """符頭中間（縮成七成的橢圓）在原圖的樣子：(墨佔幾成, 黑白交界佔幾成)。符頭太小、超出圖外回傳 None。
+    scale：原圖的寬是 .omr 圖寬的幾倍。交界是左邊或上面那格跟它不同色的格子：細的網點黑白一直換，
+    數字、譜號、實心符頭這種整塊黑的只有邊上有"""
+    x, y, w, hh = bounds(h)
+    cx, cy = (x + w / 2) * scale, (y + hh / 2) * scale
+    rx, ry = w * scale * 0.35, hh * scale * 0.35
+    x0, x1, y0, y1 = int(cx - rx), int(cx + rx) + 1, int(cy - ry), int(cy + ry) + 1
+    if rx < 2 or ry < 2 or x0 < 1 or y0 < 1 or x1 > ink.shape[1] or y1 > ink.shape[0]:
+        return None
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    inside = ((xx - cx) / rx) ** 2 + ((yy - cy) / ry) ** 2 <= 1
+    here = ink[y0:y1, x0:x1]
+    edge = (here != ink[y0:y1, x0 - 1:x1 - 1]) | (here != ink[y0 - 1:y1 - 1, x0:x1])
+    return here[inside].mean(), edge[inside].mean()
+
+
+def dotted_head(ink, width, h):
+    """原圖這個符頭是細的灰色網點：墨佔四到九成、黑白交界佔 DOT_EDGE 以上。ink 是 None（沒給原圖）算不是。
+    width：.omr 的圖寬"""
+    if ink is None:
+        return False
+    looks = head_look(ink, ink.shape[1] / width, h)
+    return looks is not None and 0.4 <= looks[0] < 0.9 and looks[1] >= DOT_EDGE
+
+
+def fill_dots(pdf, out):
+    """每頁畫成 A4 寬 300 dpi 的黑白圖，網點裡的白點補成黑的，存成 out。
+    周圍 5×5 格子有七成以上是黑的白點才補：網點的小白點會補上；全音符中間、拍號數字裡的洞，
+    周圍白的比較多，留著；線條的邊緣也不會變粗"""
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    src = fitz.open(pdf)
+    dst = fitz.open()
+    for page in src:
+        page.remove_rotation()
+        zoom = 2480 / page.rect.width
+        pix = page.get_pixmap(matrix=fitz.Matrix(zoom, zoom), colorspace=fitz.csGRAY)
+        ink = np.frombuffer(pix.samples, np.uint8).reshape(pix.h, pix.w) < 128
+        solid = ink | (mean5(ink) >= 0.7)
+        img = np.where(solid, 0, 255).astype(np.uint8)
+        q = dst.new_page(width=595, height=page.rect.height * 595 / page.rect.width)
+        q.insert_image(q.rect, pixmap=fitz.Pixmap(fitz.csGRAY, pix.w, pix.h, img.tobytes(), False))
+    dst.save(out, deflate=True)
+    dst.close()
+    src.close()
+
+
+def mean5(mask):
+    """每一點周圍 5×5 格子裡黑的佔幾成"""
+    p = np.pad(mask.astype(np.float32), 2, mode="edge")
+    total = np.pad(p.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+    return (total[5:, 5:] - total[:-5, 5:] - total[5:, :-5] + total[:-5, :-5]) / 25
 
 
 def remove_temp(folder):
@@ -98,7 +466,7 @@ def user_notes(lines):
     """annotate_scan 的紀錄裡，要請使用者核對、自己手寫的那幾行（排程處理、桌面版共用）"""
     keep = []
     for text in lines:
-        if text.startswith("轉調：") or "請核對" in text or "認不出" in text:
+        if text.startswith(("轉調：", "提醒：")) or "請核對" in text or "認不出" in text:
             keep.append(text)
         elif "橘色" in text:
             keep.append(short_places(text))
@@ -861,6 +1229,8 @@ def main():
     ap.add_argument("--chart", help="第一頁左上角放升降記號對照圖，例如 --chart solfege-chart.png")
     ap.add_argument("--letters", action="store_true", help="寫英文字 d r m f s l t（預設寫數字）")
     ap.add_argument("--color", action="store_true", help="每一部不同顏色（預設都用藍色）")
+    ap.add_argument("--fill", action="store_true",
+                    help="音符是灰色網點印的：塗黑再辨識一次（時間多一倍），認到比較多才用")
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
     base = args.pdf.rsplit(".", 1)[0]
@@ -874,7 +1244,8 @@ def main():
             print("找不到 Audiveris：請安裝（https://github.com/Audiveris/audiveris/releases），"
                   "或用 --audiveris、環境變數 AUDIVERIS 指定 Audiveris.exe 的位置")
             return 1
-        omr = run_audiveris(exe, args.pdf, print)
+        omr = run_audiveris(exe, args.pdf, print, fill=args.fill,
+                            hint="提醒：這份譜的音符是灰色網點印的，可能漏認很多音，可以加 --fill 再跑一次（時間多一倍）")
         if omr is None:
             print("Audiveris 沒有產生結果，可能這份 PDF 認不出樂譜")
             return 1

@@ -33,6 +33,7 @@ SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；�
 WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]
 COLOR_MODES = [("藍色", 0), ("彩色（每一部不同色）", 1)]
 DEFAULT_SIZE = 8.0
+FILL_TEXT = "音符是灰色小點點的：塗黑再認一次（時間多一倍）"  # 提醒的訊息也引用這幾個字
 WEB = "jianpu.liming-tjc.org"
 # 檢查新版：問 GitHub 的 Releases 最新發佈的是哪一版（預先發佈的不算），比這一版新就提醒、請他到網頁下載
 RELEASE_API = "https://api.github.com/repos/TJC-KM/staff2jianpu/releases/latest"
@@ -372,12 +373,13 @@ class App:
         self.scan_lines = []  # 掃描的譜：annotate_scan 的紀錄（背景執行緒寫，做完才交給視窗）
         self.reading_since = None  # 電腦辨識開始的時間，畫面顯示已經等了多久
         self.reading_pages = 0
+        self.reading_fill = False  # 勾了塗黑再辨識一次：時間多一倍
         self.reading_name = ""
         self.log_shown = False
         self.busy = False
         root.title(f"{APP_TITLE} {VERSION}")
         root.geometry("660x690")
-        root.minsize(520, 675)
+        root.minsize(560, 675)  # 再窄「塗黑再認一次」那項就要換行，會擠到下面
         root.configure(bg=BG)
 
         family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
@@ -444,6 +446,11 @@ class App:
         self.chart = tk.BooleanVar(value=False)
         tk.Checkbutton(box, text="第一頁左上角附上升降記號對照圖", variable=self.chart, font=f["body"],
                        bg=CARD, activebackground=CARD, highlightthickness=0).pack(anchor="w")
+        self.fill = tk.BooleanVar(value=False)
+        self.fill_box = tk.Checkbutton(box, text=FILL_TEXT, variable=self.fill, font=f["body"], justify="left",
+                                       bg=CARD, activebackground=CARD, highlightthickness=0)
+        self.fill_box.pack(anchor="w")
+        box.bind("<Configure>", self.wrap_fill)
 
         tk.Label(page, text="② 您手上的譜是哪一種？", font=f["head"], bg=BG, fg=TEXT).pack(anchor="w", pady=(16, 6))
         # 兩個功能分開兩張卡片（負責人決定新功能另做按鈕，不塞進原本的「選擇 PDF 檔」）
@@ -560,10 +567,14 @@ class App:
         """大字的提示框（系統的提示框字太小），回傳按了第幾個按鈕；按 Esc 或右上角關掉當成最後一個"""
         return Dialog(self, title, text, buttons, tone).choice
 
+    def wrap_fill(self, event):
+        """塗黑那一項字比較長，照框的寬度換行，不然左邊的勾勾會被切掉"""
+        self.fill_box.configure(wraplength=max(event.width - 60, 150))
+
     def read_options(self):
         """視窗上的設定在這裡讀好再交給背景執行緒：背景執行緒不碰 tkinter"""
         return {"size": self.size.get(), "blank": self.blank.get(), "chart": self.chart.get(),
-                "letters": self.letters.get() == 1, "colored": self.colored.get() == 1}
+                "letters": self.letters.get() == 1, "colored": self.colored.get() == 1, "fill": self.fill.get()}
 
     # 打譜軟體匯出的 PDF
 
@@ -673,9 +684,10 @@ class App:
         self.clear_log()
         self.set_busy(True, mode="indeterminate")
         self.reading_name = os.path.basename(path)
+        options = self.read_options()
+        self.reading_fill = options["fill"]
         self.show_status("準備電腦辨識…", "busy", [(f"〈{self.reading_name}〉", "body")])
-        threading.Thread(target=self.scan_work, args=(path, audiveris_path(), self.read_options()),
-                         daemon=True).start()
+        threading.Thread(target=self.scan_work, args=(path, audiveris_path(), options), daemon=True).start()
 
     def scan_log(self, text):
         self.scan_lines.append(text)
@@ -698,7 +710,9 @@ class App:
             started = time.time()
             limit = 120 + 60 * pages
             try:
-                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit)
+                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit, fill=options["fill"],
+                                                hint=f"提醒：這份譜的音符是灰色小點點印的，電腦可能漏認很多音。"
+                                                     f"可以勾選「{FILL_TEXT}」再轉一次。")
             except subprocess.TimeoutExpired:
                 self.q.put(("scan-fail", f"電腦辨識太久（超過 {limit // 60} 分鐘），沒有完成。\n"
                                          "可以把這份譜傳給維護的人看看。"))
@@ -745,8 +759,9 @@ class App:
     def show_reading(self):
         """電腦辨識中：每秒更新已經等了多久"""
         sec = int(time.time() - self.reading_since)
+        per_page = "一分鐘" if self.reading_fill else "半分鐘"
         self.show_status(f"電腦辨識中…已經 {sec // 60} 分 {sec % 60:02d} 秒", "busy", [
-            (f"〈{self.reading_name}〉共 {self.reading_pages} 頁，每頁大約半分鐘。", "body"),
+            (f"〈{self.reading_name}〉共 {self.reading_pages} 頁，每頁大約{per_page}。", "body"),
             ("辨識完會接著標簡譜，請稍等，不要關掉視窗。", "muted")])
 
     def finish_scan(self, marked, clean, r, notes):

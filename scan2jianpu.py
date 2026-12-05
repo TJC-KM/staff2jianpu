@@ -38,6 +38,10 @@ NEW_HEAD_GRADE = 0.5  # 塗黑後才認到的符頭，形狀的把握（grade）
 DOT_EDGE = 0.5  # 形狀的把握不夠、原圖那裡黑白交界又佔這麼多以上（細的灰色網點）的符頭還是用：網點的音 0.7～0.85，數字、譜號、升降記號 0.34 以下
 NEW_CLEF_CTX = 0.9  # 塗黑後才認到的譜號，把握（ctx-grade）要這麼多才用：真的譜號 0.93 以上，認錯的 0.55～0.76
 FILL_GAIN = 0.01  # 塗黑後有把握的符頭要多這個比例才用：只多一點點的是 Audiveris 每次認法不同，換了不一定比較好
+CANCEL_GAP = 2.5  # 行頭調號離譜號超過這麼多線距、中間又有直的筆畫，就是先印了還原記號（真的轉調）：平常 0～2，印了 3 個還原記號 3.5
+# 調號第一個記號的位置（Audiveris 的 pitch，0 是中間那條線、往上是負的）：(是不是低音譜號, 升 1／降 -1)
+FIRST_ALTER = {(False, 1): -4, (False, -1): 0, (True, 1): -2, (True, -1): 2}
+BLANK_RUN = 2  # 連續幾行以內整行沒讀到調號、前後行又是同一個調，就當成沒讀到，照前後行（不當成轉回 C 大調）
 RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
 NOTICE = "掃描辨識的簡譜，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
 NOTICE_CLEAN = "掃描辨識的簡譜，可能有錯，請對照五線譜確認。"
@@ -588,12 +592,31 @@ def lead_clef(clefs, staff_el, sheet):
     return clefs[0][1]
 
 
+def vocal_runs(sheet, override, piano_below):
+    """同一頁上下連在一起、中間沒有鋼琴的人聲譜表：{staff id: (這一串幾條, 第幾條)}。
+    Audiveris 偶爾把一行拆成好幾行（照片上緣彎掉，女聲、男聲各認成一行），這時候要照整串的位置才知道是第幾條人聲"""
+    runs, cur = [], []
+    for system in sheet.root.iter("system"):
+        chosen, _ = vocal_staves(sheet, system, override, piano_below)
+        ids = {s.get("id") for _, s in chosen}
+        for part in part_staves(system):
+            for s in part:
+                if s.get("id") in ids:
+                    cur.append(s.get("id"))
+                elif cur:
+                    runs.append(cur)
+                    cur = []
+    if cur:
+        runs.append(cur)
+    return {sid: (len(run), i) for run in runs for i, sid in enumerate(run)}
+
+
 def usual_clefs(sheets, override, piano_below):
     """整份譜每一行同一個位置的人聲譜表（{(這行有幾條人聲, 第幾條): 譜號}），一半以上的行讀到同一個譜號才算"""
     seen = {}
     for sheet in sheets.values():
         for system in sheet.root.iter("system"):
-            chosen, _ = vocal_staves(system, override, piano_below)
+            chosen, _ = vocal_staves(sheet, system, override, piano_below)
             for role, (_, el) in enumerate(chosen):
                 clef = lead_clef(staff_clefs(sheet, el)[0], el, sheet)
                 if clef:
@@ -607,18 +630,34 @@ def usual_clefs(sheets, override, piano_below):
 
 
 def staff_keys(sheet, staff_el):
-    """這條譜表的調號 [(x, 調號, 主音)]：同一群（間隔不到 3 線距）的升降記號數一數；只有還原記號 = 轉回 C 大調。"""
+    """這條譜表的調號 [(x, 調號, 主音)]：同一群（間隔不到 3 線距）的升降記號數一數；只有還原記號 = 轉回 C 大調。
+    第一個音之後、碰到符頭或符桿（差 0.3 線距以內）的那一群不算：真的調號不會貼著音符，
+    多半是 Audiveris 把符桿的一小段認成還原記號"""
     top, bottom = staff_lines(sheet, staff_el)
     sp = (bottom - top) / 4
-    groups = []
-    for x, shape in sorted((bounds(k)[0] * sheet.sx, k.get("shape")) for k in sheet.of("key-alter", staff_el.get("id"))):
-        a = ALTER.get(shape, 0)
-        if groups and x - groups[-1][1] < 3 * sp:
-            groups[-1][1] = x
+    sid = staff_el.get("id")
+    first = min([bounds(h)[0] * sheet.sx for h in sheet.of("head", sid)] + [float("inf")])
+    heads = []  # 符頭、符桿的左右（點），左右各放寬 0.3 線距
+    for el in sheet.of("head", sid) + sheet.of("stem", sid):
+        x, y, w, hh = bounds(el)
+        heads.append((x * sheet.sx - 0.3 * sp, (x + w) * sheet.sx + 0.3 * sp))
+    groups = []  # [左, 最後一個的左邊, 升降, 右]
+    for k in sorted(sheet.of("key-alter", sid), key=lambda el: (bounds(el)[0], el.get("shape"))):
+        x, y, w, hh = bounds(k)
+        a = ALTER.get(k.get("shape"), 0)
+        left, right = x * sheet.sx, (x + w) * sheet.sx
+        if groups and left - groups[-1][1] < 3 * sp:
+            groups[-1][1] = left
             groups[-1][2].append(a)
+            groups[-1][3] = right
         else:
-            groups.append([x, x, [a]])
-    return [(g[0],) + key_from_cluster(g[2]) for g in groups]
+            groups.append([left, left, [a], right])
+    keys = []
+    for g in groups:
+        if g[0] > first and any(x0 < g[3] and x1 > g[0] for x0, x1 in heads):
+            continue
+        keys.append((g[0],) + key_from_cluster(g[2]))
+    return keys
 
 
 def start_key(sheet, staff_el, limit=float("inf")):
@@ -638,6 +677,50 @@ def has_courtesy_key(sheet, staff_el):
     return bool(xs) and any(k[0] > max(xs) for k in staff_keys(sheet, staff_el))
 
 
+def cancel_before_key(sheet, staff_el, limit, ink):
+    """行頭調號前面印了還原記號：換成升降記號比較少的調時，先把舊調號還原再印新的。Audiveris 認不到這種還原記號，
+    只認得後面的新調號，看起來像漏認了幾個升降記號。認法：新調號從標準的第一個位置開始（升記號在 Fa、降記號在 Si，
+    漏認的調號不會這樣開始），離譜號比平常遠（CANCEL_GAP），中間有直的筆畫"""
+    x, key, tonic = start_key(sheet, staff_el, limit)
+    size = key_size(key)
+    if x is None or size == 0 or ink is None:
+        return False
+    sid = staff_el.get("id")
+    top, bottom = staff_lines(sheet, staff_el)
+    sp = (bottom - top) / 4
+    first = [k for k in sheet.of("key-alter", sid) if abs(bounds(k)[0] * sheet.sx - x) < 0.01]
+    clefs = [c for c in sheet.of("clef", sid) if bounds(c)[0] * sheet.sx < x]
+    if not first or not clefs:
+        return False
+    clef = max(clefs, key=lambda c: bounds(c)[0])
+    shape = clef.get("shape") or ""
+    if not shape.startswith(("G_CLEF", "F_CLEF")):
+        return False
+    side = 1 if size > 0 else -1
+    if round(float(first[0].get("pitch") or 99)) != FIRST_ALTER[(clef_name(clef) == "bass", side)]:
+        return False
+    cx, cy, cw, ch = bounds(clef)
+    clef_right = (cx + cw) * sheet.sx
+    if x - clef_right < CANCEL_GAP * sp:
+        return False
+    return has_upright(ink, clef_right + 0.2 * sp, x - 0.2 * sp, top - 0.5 * sp, bottom + 0.5 * sp, 1.8 * sp)
+
+
+def has_upright(ink, x0, x1, y0, y1, length):
+    """這個範圍（點）裡有沒有直的筆畫：同一直行連續 length 點以上都是墨"""
+    z = ink.z
+    a = ink.a[max(int(y0 * z), 0):int(y1 * z) + 1, max(int(x0 * z), 0):int(x1 * z) + 1]
+    need = int(length * z)
+    if a.shape[0] < need or a.shape[1] == 0:
+        return False
+    run = np.zeros(a.shape[1], dtype=int)
+    best = 0
+    for row in a:
+        run = np.where(row, run + 1, 0)
+        best = max(best, int(run.max()))
+    return best >= need
+
+
 def key_name(tonic):
     return KEY_NAMES.get(tonic, tonic) + " 大調"
 
@@ -655,12 +738,13 @@ def fits(read, key):
     return r * k > 0 and abs(r) <= abs(k)
 
 
-def line_key(sheet, staves, limit, prev_key, prev_courtesy):
+def line_key(sheet, staves, limit, prev_key, prev_courtesy, cancelled=()):
     """這一行行頭的調 (調號, 主音)，和要寫進紀錄的話（沒有就 None）。
     Audiveris 每條譜表各自認調號，常漏認幾個升降記號、甚至整條漏掉，很少憑空多認，所以整行一起看：
     至少兩條譜表讀到的調裡，升降記號最多的那個；讀得比它少的譜表當成漏認，也算支持它。
     跟上一行不同時，要上一行結尾有提醒調號，或這一行至少一半的譜表支持、
-    而且升降記號比上一行多（或從升換成降），才當成轉調。"""
+    而且升降記號比上一行多（或從升換成降），才當成轉調。
+    升降記號比上一行少的，有一條譜表行頭調號前面印了還原記號（cancelled：這種譜表讀到的主音）也當成轉調。"""
     count = {}
     for x, key, tonic in (start_key(sheet, s, limit) for s in staves):
         if x is None:
@@ -686,8 +770,24 @@ def line_key(sheet, staves, limit, prev_key, prev_courtesy):
     if not fits(key, prev_key[0]) and agree >= min(2, len(staves)) and agree * 2 >= len(staves):
         return (key, tonic), (f"上一行結尾沒讀到提醒調號，但這一行有 {agree} 條譜表讀到 {key_name(tonic)}，"
                               f"當成轉調，請核對")
+    if tonic in cancelled:
+        return (key, tonic), f"行頭的 {key_name(tonic)}調號前面印了還原記號，當成轉調，請核對"
     return prev_key, (f"行頭調號認成 {key_name(tonic)}，上一行結尾沒有提醒調號，"
                       f"照上一行的 {key_name(prev_key[1])}，請核對")
+
+
+def set_line_key(line, key, limit):
+    """這一行人聲的行頭調號改成 key（行中間換的調照留），回傳改了的 [(譜表, 原本讀到的主音)]"""
+    changed = []
+    for st in line:
+        first = min([n.x0 for n in st.notes] + [x for x, _ in st.rests] + [st.x1, limit])
+        head = [k for k in st.keys if k[0] < first]
+        read = head[-1][2] if head else NO_KEY[2]
+        if read == key[1]:
+            continue
+        st.keys = [(st.x0,) + key] + [k for k in st.keys if k[0] >= first]
+        changed.append((st, read))
+    return changed
 
 
 def build_staff(sheet, staff_el, bars, sys_no, idx):
@@ -915,21 +1015,29 @@ def brace_over_bottom(system, staves):
     return False
 
 
-def vocal_staves(system, override, piano_below):
+def upside_down(sheet, upper, lower):
+    """上面那條是低音譜號、下面那條是高音譜號：鋼琴不會這樣排"""
+    up = lead_clef(staff_clefs(sheet, upper)[0], upper, sheet)
+    down = lead_clef(staff_clefs(sheet, lower)[0], lower, sheet)
+    return up == "bass" and down == "treble"
+
+
+def vocal_staves(sheet, system, override, piano_below):
     """人聲譜表 [(第幾條, staff 元素)]：只有一條譜表的聲部（鋼琴是兩條一組）。override = 每一行第幾個譜表（從 1 起算）。
     這一行全是單條、又有 3 條以上時，有兩條退路把最下面兩條當鋼琴：
     - 整份別的行最下面是鋼琴（Audiveris 偶爾漏認某一行鋼琴的大括號，兩條拆成兩個聲部）
     - 大括號框住最下面 3 條以上（Audiveris 認到了大括號，卻沒把鋼琴合成一組）
-    回傳第二個值是用到哪條退路："別行"、"大括號"，沒用到是空字串。"""
+    用到退路、最下面兩條卻是低音譜號在上、高音譜號在下（男聲下面接鋼琴右手，鋼琴左手那條沒認到）：只把最下面一條當鋼琴。
+    回傳第二個值是用到哪條退路："別行"、"大括號"、"少一條"，沒用到是空字串。"""
     parts = part_staves(system)
     staves = [s for p in parts for s in p]
     if override:
         return [(i, s) for i, s in enumerate(staves) if i + 1 in override], ""
     if len(staves) >= 3 and all(len(p) == 1 for p in parts):
-        if piano_below:
-            return list(enumerate(staves[:-2])), "別行"
-        if brace_over_bottom(system, staves):
-            return list(enumerate(staves[:-2])), "大括號"
+        if piano_below or brace_over_bottom(system, staves):
+            if upside_down(sheet, staves[-2], staves[-1]):
+                return list(enumerate(staves[:-1])), "少一條"
+            return list(enumerate(staves[:-2])), "別行" if piano_below else "大括號"
     singles = {id(p[0]) for p in parts if len(p) == 1}
     return [(i, s) for i, s in enumerate(staves) if id(s) in singles], ""
 
@@ -995,6 +1103,8 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
     pages = []  # 每頁：{"page", "vocal": [Staff], "systems": [[Staff]], "work"}
     prev_key = None  # 上一行（有人聲的）結尾的 (調號, 主音)
     prev_courtesy = False  # 上一行行尾有沒有提醒調號
+    intro_key = None  # 第一條人聲之前（前奏）那幾行的調
+    blank_run = None  # 整行沒讀到調號、先當成轉回 C 大調的那幾行：{"before": 原本的調, "rows", "notes": 還沒寫的紀錄}
     sheets = {}
     for pi, page in enumerate(doc):
         name = f"sheet#{pi + 1}/sheet#{pi + 1}.xml"
@@ -1013,12 +1123,15 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
             continue
         sheet = sheets[pi]
         ink = None
+        runs = vocal_runs(sheet, vocal_override, piano_below)
         for sys_no, system in enumerate(sheet.root.iter("system")):
             bars = sheet.measures(system)
             line = []
-            chosen, fallback = vocal_staves(system, vocal_override, piano_below)
+            chosen, fallback = vocal_staves(sheet, system, vocal_override, piano_below)
             if fallback == "別行":
                 log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：沒認到鋼琴的大括號，照其他行把最下面兩條當鋼琴，請核對")
+            elif fallback == "少一條":
+                log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：鋼琴只認到一條（最下面那條），上面那條低音譜號當人聲，請核對")
             elif fallback == "大括號":
                 brace_lines.append(pi + 1)
             for role, (idx, s) in enumerate(chosen):
@@ -1027,7 +1140,11 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 if not st.notes:
                     pass
                 elif st.lead_clef is None:
-                    guess = usual.get((len(chosen), role), "treble")
+                    # 這一行是被拆開的一段（同一串人聲比這一行多）：照整串的位置，其他行沒有這種排法再照這一行的位置
+                    spot = runs.get(s.get("id"), (0, 0))
+                    guess = usual.get(spot) if spot[0] > len(chosen) else None
+                    if guess is None:
+                        guess = usual.get((len(chosen), role), "treble")
                     if guess != "treble":
                         st.clefs.insert(0, (st.x0, guess))
                     if guess != "treble" or st.clefs_dropped:
@@ -1045,27 +1162,65 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 line.append(st)
             every = [s for part in part_staves(system) for s in part]
             limit = bars[0][1] if bars else float("inf")
-            key, note = line_key(sheet, every, limit, prev_key, prev_courtesy)
-            if note:
-                log(f"第 {pi + 1} 頁第 {sys_no + 1} 行：{note}")
-            for st in line:
-                first = min([n.x0 for n in st.notes] + [x for x, _ in st.rests] + [st.x1, limit])
-                head = [k for k in st.keys if k[0] < first]
-                read = head[-1][2] if head else NO_KEY[2]
-                if read == key[1]:
-                    continue
-                st.keys = [(st.x0,) + key] + [k for k in st.keys if k[0] >= first]
+            where = f"第 {pi + 1} 頁第 {sys_no + 1} 行"
+            if not any(sheet.of(t, s.get("id")) for s in every for t in ("head", "rest")):
+                # 整行沒有音符、休止符（頁尾的版權文字框被當成譜表）：不看調號，上一行的調和提醒調號照留
+                p["vocal"] += line
+                p["systems"].append((line, bars))
+                continue
+            if ink is None:
+                ink = InkMap(page)
+            cancelled = [start_key(sheet, s, limit)[2] for s in every if cancel_before_key(sheet, s, limit, ink)]
+            blank = all(start_key(sheet, s, limit)[0] is None for s in every)
+            if blank_run and not blank:
+                key, note = line_key(sheet, every, limit, blank_run["before"], prev_courtesy, cancelled)
+                if key[1] == blank_run["before"][1] and note is None:
+                    # 前後都是同一個調：中間那幾行是 Audiveris 沒讀到調號，不是轉回 C 大調
+                    for run_where, run_line, run_limit in blank_run["rows"]:
+                        set_line_key(run_line, key, run_limit)
+                        if run_line:
+                            log(f"{run_where}：整行沒讀到調號，前後行都是 {key_name(key[1])}，照前後行，請核對")
+                    prev_key = key
+                else:
+                    for msg in blank_run["notes"]:
+                        log(msg)
+                    key, note = line_key(sheet, every, limit, prev_key, prev_courtesy, cancelled)
+                blank_run = None
+            else:
+                key, note = line_key(sheet, every, limit, prev_key, prev_courtesy, cancelled)
+            if blank_run:
+                blank_run["rows"].append((where, line, limit))
+            elif line and blank and key[1] == NO_KEY[2] and not prev_courtesy:
+                # 整行沒讀到調號被當成轉回 C 大調：先記著，下一行讀到原本的調就改回來（BLANK_RUN）
+                if prev_key is not None and prev_key[1] != NO_KEY[2] and note:
+                    blank_run = {"before": prev_key, "rows": [(where, line, limit)], "notes": [f"{where}：{note}"]}
+                    note = None
+                elif prev_key is None and intro_key is not None and intro_key[1] != NO_KEY[2]:
+                    blank_run = {"before": intro_key, "rows": [(where, line, limit)], "notes": []}
+            if note and line:  # 沒有人聲的行（鋼琴、前奏）不標數字，調號的紀錄不寫
+                log(f"{where}：{note}")
+            for st, read in set_line_key(line, key, limit):
                 if debug:
                     log(f"p{pi + 1} 行{sys_no + 1} 譜表{st.idx + 1} 行頭調號 {read} → 照整行 {key[1]}")
             prev_courtesy = any(has_courtesy_key(sheet, s) for s in every)
             if line:
                 prev_key = at(line[0].keys, line[0].x1, NO_KEY)[1:]
+            elif prev_key is None:
+                intro_key = key
+            if blank_run and (len(blank_run["rows"]) > BLANK_RUN or prev_key[1] != NO_KEY[2]):
+                # 太多行都沒讀到調號、或行中間又換了調：當成真的轉回 C 大調
+                for msg in blank_run["notes"]:
+                    log(msg)
+                blank_run = None
             p["vocal"] += line
             p["systems"].append((line, bars))
             if debug:
                 for st in line:
                     log(f"p{pi + 1} 行{sys_no + 1} 譜表{st.idx + 1} 譜號={[c for _, c in st.clefs]} "
                         f"調號={[(round(x), t) for x, _, t in st.keys]} 小節={len(bars)} 符頭={len(st.notes)}")
+    if blank_run:
+        for msg in blank_run["notes"]:
+            log(msg)
     if brace_lines:
         where = "、".join(str(pg) for pg in sorted(set(brace_lines)))
         log(f"大括號框住 3 條以上的譜表，最下面兩條當成鋼琴、沒有標：{len(brace_lines)} 行（第 {where} 頁），請核對")

@@ -160,11 +160,13 @@ jobs:
         run: python tests/selftest.py
 
       # 版本號：標籤 v1.10 → 1.10.0（Velopack 要三段）；main 上的打包檢查用 app_gui.py 的 VERSION。
-      # 推標籤時先下載上一版的完整更新檔，才做得出只含差異的更新檔（Audiveris 每版都一樣，差異很小）。
+      # 發版時先下載上一版的完整更新檔，才做得出只含差異的更新檔（Audiveris 每版都一樣，差異很小）。
       # 只把這一版的檔案放進 upload/：上一版的完整更新檔已經在上一版的 Release 裡，程式會到各版的 Release 找
       - name: 做安裝檔（Windows）
         if: runner.os == 'Windows'
         run: |
+          # 哪一行出錯都寫成錯誤訊息（沒登入 GitHub 看不到紀錄）
+          trap { Write-Output ("::error title=做安裝檔失敗::" + ("$_" -replace "%", "%25")); break }
           dotnet tool install -g vpk --version $env:VPK_VERSION
           $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
           $code = (Select-String -Path app_gui.py -Pattern '^VERSION = "(v[0-9.]+)"').Matches[0].Groups[1].Value
@@ -175,15 +177,31 @@ jobs:
           $ver = $code.TrimStart("v")
           if ($ver.Split(".").Count -eq 2) { $ver += ".0" }
           New-Item -ItemType Directory -Force releases, upload | Out-Null
-          if ($isTag) {
-            vpk download github --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" -o releases
-            if ($LASTEXITCODE -ne 0) {
-              Write-Output "::notice title=上一版的更新檔::Releases 裡沒有上一版的更新檔（第一次發安裝版），這次只做完整的"
-              $global:LASTEXITCODE = 0
+          # 發版時先下載上一版，做差異更新檔。main 上的 VERSION 比 Releases 最新版還新（要發版了）時也照做，推標籤前就能發現做不出來
+          $latest = ""
+          try {
+            $latest = (Invoke-RestMethod "https://api.github.com/repos/${{ github.repository }}/releases/latest" -Headers @{ Authorization = "Bearer ${{ secrets.GITHUB_TOKEN }}" }).tag_name
+          } catch {
+            Write-Output "::notice title=上一版::查不到 Releases 的最新版：$($_.Exception.Message)"
+          }
+          if ($isTag -or ($latest -and $latest -ne $code)) {
+            $out = vpk download github --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" -o releases 2>&1 | ForEach-Object { "$_" }
+            $exit = $LASTEXITCODE
+            $out
+            if ($exit -ne 0) {
+              Write-Output "::notice title=上一版的更新檔::下載不到上一版（$latest）的更新檔，這次只做完整的"
             }
           }
-          vpk pack --packId Staff2Jianpu --packVersion $ver --packDir "dist/五線譜加簡譜" --mainExe "五線譜加簡譜.exe" --packTitle "五線譜加簡譜" --noPortable -o releases
-          if ($LASTEXITCODE -ne 0) { throw "vpk pack 失敗" }
+          # vpk 的輸出最後幾行寫成錯誤訊息：GitHub 上沒登入看不到紀錄，錯誤訊息用 API 讀得到
+          $out = vpk pack --packId Staff2Jianpu --packVersion $ver --packDir "dist/五線譜加簡譜" --mainExe "五線譜加簡譜.exe" --packTitle "五線譜加簡譜" --noPortable -o releases 2>&1 | ForEach-Object { "$_" }
+          $exit = $LASTEXITCODE
+          $out
+          if ($exit -ne 0) {
+            $tail = (($out | Select-Object -Last 15) | ForEach-Object { $_ -replace "%", "%25" }) -join "%0A"
+            Write-Output "::error title=vpk pack 失敗（結束碼 $exit）::$tail"
+            throw "vpk pack 失敗"
+          }
+          Get-ChildItem releases | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }
           $files = @("Staff2Jianpu-win-Setup.exe", "Staff2Jianpu-$ver-full.nupkg", "releases.win.json")
           if (Test-Path "releases/Staff2Jianpu-$ver-delta.nupkg") { $files += "Staff2Jianpu-$ver-delta.nupkg" }
           foreach ($f in $files) { Copy-Item "releases/$f" upload/ }

@@ -53,6 +53,11 @@
   #result ul { margin: 4px 0 12px; padding-left: 1.2em; }
   #share { margin-top: 10px; background: #fff; color: var(--blue); border: 2px solid var(--blue); }
   details { margin-top: 20px; color: var(--muted); font-size: 15px; }
+  /* 「LINE 收到的譜找不到？」：手機才顯示，長輩要看，字跟內文一樣大 */
+  .line-help { margin: 12px 0 0; font-size: 18px; color: var(--text); }
+  .line-help summary { color: var(--blue); cursor: pointer; }
+  .line-help ol { margin: 6px 0; padding-left: 1.4em; }
+  .line-help p { margin: 4px 0 0; }
   pre { white-space: pre-wrap; background: #f0f0f0; border-radius: 8px; padding: 10px; font-size: 14px; }
   .note { color: var(--muted); font-size: 15px; margin-top: 24px; }
   dialog {
@@ -197,6 +202,15 @@
     選擇 PDF 檔
     <input type="file" id="file" accept="application/pdf,.pdf" hidden>
   </label>
+  <!-- 手機才顯示；掃描的選檔按鈕下面也會複製一份（見下面的 script） -->
+  <details class="line-help" id="line-help" hidden>
+    <summary>LINE 收到的譜找不到？</summary>
+    <ol>
+      <li>先在 LINE 點開那份 PDF，存到手機：安卓按「儲存」或「↓」，iPhone 按分享 →「儲存到檔案」。</li>
+      <li>再回來按上面的按鈕，在「最近」或「下載」裡找。找不到就點放大鏡，打檔名的幾個字。</li>
+    </ol>
+    <p>還是找不到，請用電腦打開 <span class="nowrap">jianpu.liming-tjc.org</span> 再選一次。</p>
+  </details>
 
   <div id="state">第一次使用時，選好檔案後會先下載讀譜程式（約 25 MB），之後就快了。</div>
   <progress id="bar" max="1" value="0" hidden></progress>
@@ -375,6 +389,14 @@
   const ua = navigator.userAgent;
   const iPadAsMac = /Macintosh/.test(ua) && navigator.maxTouchPoints > 1; // iPad 的 Safari 會說自己是 Mac
   const handheld = /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || iPadAsMac;
+  // 手機的瀏覽器看不到 LINE 裡的檔案，要先存到手機：兩個選檔按鈕下面都放說明
+  if (handheld) {
+    const help = $("line-help");
+    help.hidden = false;
+    const copy = help.cloneNode(true);
+    copy.removeAttribute("id");
+    $("scan-pick").after(copy);
+  }
   if (!handheld) {
     $("desktop").hidden = false;
     $("scan-desktop").hidden = false;

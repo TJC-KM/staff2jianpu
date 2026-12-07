@@ -485,9 +485,61 @@ def has_noteheads(raw):
     return False
 
 
+def stem_owner(page_staves, st, x0, x1, y, vlines, tol):
+    """加線上的符頭（離最近的譜表 0.75 線距以上），符桿伸過另一個譜表的中線，就算那個譜表的音。
+    例：兩行譜靠得近時，鋼琴右手很高的音離上面的男聲譜表比較近，但符桿往下伸進鋼琴譜表。"""
+    if st.top - 0.75 * st.sp <= y <= st.bottom + 0.75 * st.sp:
+        return st
+    n = Note(x0, x1, y, "")
+    for x, y1, y2, _ in vlines:
+        if y1 <= st.top and y2 >= st.bottom:
+            continue  # 貫穿整個譜表的是小節線
+        if not attached(x, y1, y2, n, tol):
+            continue
+        for other in page_staves:
+            if other is not st and y1 < other.mid < y2:
+                return other
+    return st
+
+
+def moved_heads(page_staves, raw, vlines, mode, tol):
+    """不照「離哪個譜表最近」分的符頭（見 stem_owner）：[(x0, y, 改算的譜表)]，一般的譜是空的。"""
+    out = []
+    for b in raw["blocks"]:
+        for l in b.get("lines", []):
+            for s in l["spans"]:
+                gs = glyph_set(s["font"], "".join(ch["c"] for ch in s["chars"]), mode)
+                if not gs:
+                    continue
+                for ch in s["chars"]:
+                    if ch["c"] not in gs.noteheads:
+                        continue
+                    oy = ch["origin"][1]
+                    x0, x1 = ch["bbox"][0], ch["bbox"][2]
+                    st = min(page_staves, key=lambda S: abs(S.mid - oy))
+                    owner = stem_owner(page_staves, st, x0, x1, oy, vlines, tol)
+                    if owner is not st:
+                        out.append((x0, oy, owner))
+    return out
+
+
+def follow_moved(moved, st, is_acc, x0, x1, y):
+    """改算過的符頭用改算的譜表。它前面的臨時記號也要跟著搬，
+    不然留在原本的譜表找不到音，會被當成調號（假轉調）。"""
+    for nx0, ny, owner in moved:
+        if abs(ny - y) >= 0.5:
+            continue
+        if is_acc and x0 + 1 < nx0 <= x1 + 9:
+            return owner
+        if not is_acc and abs(nx0 - x0) < 0.1:
+            return owner
+    return st
+
+
 def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozenset(), ratio=4.0, tol=0.7):
     """mode、ratio、tol：整份譜的讀法、符頭大小、符桿離符頭多遠還算接著（見 reading_mode、notehead_ratio、
     stem_tolerance）。"""
+    moved = moved_heads(page_staves, raw, vlines, mode, tol)
     for b in raw["blocks"]:
         for l in b.get("lines", []):
             for s in l["spans"]:
@@ -499,6 +551,8 @@ def collect(page_staves, vocal, raw, vlines, curve_list, fonts_seen, mode=frozen
                     ox, oy = ch["origin"]
                     x0, x1 = ch["bbox"][0], ch["bbox"][2]
                     st = min(page_staves, key=lambda S: abs(S.mid - oy))  # 離哪個譜表最近（含鋼琴）
+                    if moved and (c in gs.noteheads or c in gs.accidentals):
+                        st = follow_moved(moved, st, c in gs.accidentals, x0, x1, oy)
                     if not st.vocal or not (st.top - 6 * st.sp < oy < st.bottom + 6 * st.sp):
                         continue
                     full = abs(s["size"] - ratio * st.sp) <= 0.6  # 一般大小；裝飾音比較小，不算

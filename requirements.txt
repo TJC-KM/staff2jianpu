@@ -2,3 +2,4 @@
 pymupdf==2.2
 numpy==2.5.5
 certifi==2026.11.20
+velopack==1.2.161; sys_platform == "win32"  # Windows 安裝版的自動更新；版本要跟 build.yml 的 VPK_VERSION（打包工具 vpk）一樣

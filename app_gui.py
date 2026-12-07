@@ -4,10 +4,12 @@
 - 打譜軟體匯出的 PDF：staff2jianpu.py，幾秒就好
 - 掃描或拍照的 PDF：一起打包的 Audiveris 先辨識音符，再用 scan2jianpu.py 標（每頁大約半分鐘）
 也可以把 PDF 拖到程式圖示上開啟（Windows，當成打譜軟體匯出的 PDF）。
+Windows 用安裝檔裝的會自動更新（Velopack）；Mac 版、沒用安裝檔裝的，有新版時只提醒。
 """
 import datetime
 import hashlib
 import json
+import math
 import os
 import queue
 import shutil
@@ -25,6 +27,11 @@ from tkinter import filedialog, font as tkfont, ttk
 import scan2jianpu
 import staff2jianpu
 
+try:
+    import velopack  # Windows 安裝版的自動更新；requirements.txt 只在 Windows 裝
+except ImportError:
+    velopack = None
+
 APP_TITLE = "五線譜加簡譜"
 VERSION = "v1.9"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
 VERSION_DATE = "2026 年 12 月 5 日"
@@ -33,11 +40,16 @@ SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；�
 WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]
 COLOR_MODES = [("藍色", 0), ("彩色（每一部不同色）", 1)]
 DEFAULT_SIZE = 8.0
-FILL_TEXT = "音符是灰色小點點的：塗黑再認一次（時間多一倍）"  # 提醒的訊息也引用這幾個字
 WEB = "jianpu.liming-tjc.org"
 # 檢查新版：問 GitHub 的 Releases 最新發佈的是哪一版（預先發佈的不算），比這一版新就提醒、請他到網頁下載
 RELEASE_API = "https://api.github.com/repos/TJC-KM/staff2jianpu/releases/latest"
 DOWNLOAD_PAGE = f"https://{WEB}/#desktop"
+# Windows 安裝版的自動更新（Velopack）：到 GitHub 的 Releases 讀 releases.win.json 找新版（build.yml 放上去的）
+GITHUB_REPO = "https://github.com/TJC-KM/staff2jianpu"
+UPDATE_SOURCE_ENV = "STAFF2JIANPU_UPDATE_SOURCE"  # 測試用：改從這個資料夾找新版（MAINTENANCE.md「改程式之後怎麼確認」）
+CHECK_WAIT_SECONDS = 10  # 開程式時檢查新版最多等幾秒；超過就先打開程式，在背景繼續檢查、下載
+AUTO_UPDATE_SECONDS = 5  # 找到新版後倒數幾秒，沒人按就自動更新
+MAIN_SIZE = (660, 690)  # 主視窗的寬、高
 
 # 顏色跟網頁版 index.html 一致
 BG = "#fafafa"
@@ -216,6 +228,99 @@ def newer_release():
     return tag, date
 
 
+def start_velopack():
+    """Velopack 的安裝、移除、換版處理，一定要在開視窗之前（安裝、移除時會在這裡結束程式）。
+    回傳這次是不是換好新版後重新打開的。沒用安裝檔裝的什麼都不做"""
+    if velopack is None:
+        return False
+    restarted = []
+    app = velopack.App()
+    app.set_auto_apply_on_startup(False)  # 已下載的新版不在這裡自動換：開程式時的小視窗會先問，可以取消
+    app.on_restarted(restarted.append)
+    app.run()
+    return len(restarted) > 0
+
+
+def release_tag(pack_version):
+    """Velopack 的版本號換回標籤的寫法：「1.10.0」→「v1.10」（build.yml 打包時把 v1.10 補成 1.10.0）"""
+    parts = pack_version.split(".")
+    while len(parts) > 2 and parts[-1] == "0":
+        parts.pop()
+    return "v" + ".".join(parts)
+
+
+class Updater:
+    """Windows 安裝版的自動更新（Velopack）。檢查、下載在背景執行緒，視窗定時看這幾個狀態。
+    Mac 版、沒用安裝檔裝的（直接跑 app_gui.py、打包好的資料夾）can_update 是 False"""
+
+    def __init__(self):
+        self.manager = None
+        self.info = None  # 找到的新版（Velopack 的 UpdateInfo）
+        self.checked = False  # 檢查完了（有沒有新版、失敗都算）
+        self.new_version = ""  # 找到的新版，例「v1.10」
+        self.percent = 0
+        self.downloaded = False
+        self.failed = ""  # 檢查、下載、換版失敗的原因
+        self.cancelled = False  # 開程式時按了「取消更新」：這次不換，下次開程式再問
+        self.applying = False
+        if velopack is None:
+            return
+        source = os.environ.get(UPDATE_SOURCE_ENV) or velopack.GithubSource(GITHUB_REPO)
+        try:
+            self.manager = velopack.UpdateManager(source)
+        except Exception:  # 不是用安裝檔裝的
+            self.manager = None
+
+    @property
+    def can_update(self):
+        return self.manager is not None
+
+    def start(self):
+        """在背景檢查有沒有新版，有就接著下載"""
+        threading.Thread(target=self.work, daemon=True).start()
+
+    def work(self):
+        try:
+            info = self.manager.check_for_updates()
+        except Exception as e:  # 沒網路、GitHub 限制次數（同一個網路每小時 60 次）
+            self.failed = str(e)
+            self.checked = True
+            return
+        if info is not None:
+            self.info = info
+            self.new_version = release_tag(info.TargetFullRelease.Version)
+        self.checked = True
+        if info is None:
+            return
+        try:
+            self.manager.download_updates(info, self.progress)
+            self.downloaded = True
+        except Exception as e:  # 下載到一半斷線
+            self.failed = str(e)
+
+    def progress(self, percent):
+        self.percent = int(percent)
+
+    def apply_and_restart(self, args):
+        """交給 Velopack：等程式結束換上新版、重新打開（args 是重新打開時帶的參數）。失敗回傳 False"""
+        try:
+            self.manager.wait_exit_then_apply_updates(self.info, silent=True, restart=True, restart_args=args)
+        except Exception as e:
+            self.failed = str(e)
+            return False
+        self.applying = True
+        return True
+
+    def apply_on_exit(self):
+        """關掉程式時：背景下載好、還沒換的新版交給 Velopack 在程式結束後換上（按過取消更新的不換）"""
+        if self.manager is None or not self.downloaded or self.applying or self.cancelled:
+            return
+        try:
+            self.manager.wait_exit_then_apply_updates(self.info, silent=True, restart=False)
+        except Exception:
+            pass  # 沒換成也沒關係：下次開程式會再檢查、再問
+
+
 def scanned_problem(text):
     """打譜軟體那條路讀到掃描的譜：比對 staff2jianpu.problem_message() 的字
     （網頁版 index.html 的 scannedProblem() 也一樣），那邊的字改了要一起改，不然不會建議改用掃描的方式"""
@@ -264,6 +369,16 @@ def self_check(report):
         except (OSError, subprocess.TimeoutExpired) as e:
             lines.append(f"Audiveris 執行失敗：{e}")
             ok = False
+    # Windows 版沒包進自動更新的元件，裝好也不會更新，而且不會報錯
+    if sys.platform == "win32":
+        lines.append(f"自動更新元件（velopack）：{'有' if velopack else '沒有'}")
+        if velopack is None:
+            ok = False
+        updater = Updater()
+        if updater.can_update:
+            lines.append(f"安裝版：{updater.manager.get_current_version()}（開程式時會自動更新）")
+        else:
+            lines.append("安裝版：不是（直接執行打包好的資料夾，不會自動更新）")
     # 檢查新版要連網：憑證沒包進去時連不上，視窗不會報錯、只是永遠不提醒，所以在這裡擋
     try:
         with urllib.request.urlopen(f"https://{WEB}/", timeout=20, context=https_context()) as r:
@@ -366,48 +481,184 @@ class KindCard(tk.Frame):
             w.configure(bg=bg)
 
 
+def make_fonts():
+    """視窗用的字型（要先有 tk.Tk()）：Windows 用微軟正黑體、Mac 用蘋方"""
+    family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
+    if family:
+        for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
+            tkfont.nametofont(name).configure(family=family)
+    return {
+        "title": tkfont.Font(family=family, size=22, weight="bold"),
+        "head": tkfont.Font(family=family, size=15, weight="bold"),
+        "card": tkfont.Font(family=family, size=16, weight="bold"),
+        "body": tkfont.Font(family=family, size=14),
+        "bold": tkfont.Font(family=family, size=14, weight="bold"),
+        "small": tkfont.Font(family=family, size=12),
+        "badge": tkfont.Font(family=family, size=10, weight="bold"),
+        "log": tkfont.Font(family=family, size=11),
+    }
+
+
+class UpdateSplash:
+    """開程式時的更新小視窗（借用主視窗，關掉後才放主畫面）：先檢查新版，有新版就倒數幾秒自動更新，
+    可以按「取消更新」（這次不換，下次開程式再問）；檢查太久就先打開程式。
+    run() 回傳 True 表示要換新版、重新打開，呼叫端接著結束程式"""
+
+    def __init__(self, root, updater, restart_args):
+        self.root = root
+        self.updater = updater
+        self.restart_args = restart_args
+        self.stage = "checking"  # checking 檢查中、asking 倒數中、downloading 等下載、applying 換版中、done
+        self.started = time.time()
+        self.deadline = 0
+        self.restarting = False
+        self.done = tk.BooleanVar(value=False)
+        f = make_fonts()
+        self.frame = tk.Frame(root, bg=CARD, padx=28, pady=24)
+        self.frame.pack(fill="both", expand=True)
+        tk.Label(self.frame, text=APP_TITLE, font=f["title"], bg=CARD, fg=TEXT).pack(anchor="w")
+        self.status = tk.Label(self.frame, text="正在檢查有沒有新版…", font=f["body"], bg=CARD, fg=MUTED,
+                               justify="left", anchor="w", wraplength=420)
+        self.status.pack(anchor="w", fill="x", pady=(12, 0))
+        self.bar = ttk.Progressbar(self.frame, mode="indeterminate", maximum=100, length=420)
+        self.bar.pack(fill="x", pady=(16, 0))
+        self.bar.start(15)
+        self.buttons = tk.Frame(self.frame, bg=CARD)
+        self.update_now = FlatButton(self.buttons, "現在更新", self.go_download, f["body"])
+        self.update_now.pack(side="left")
+        FlatButton(self.buttons, "取消更新", self.cancel, f["body"], primary=False).pack(side="left", padx=(10, 0))
+        root.title(APP_TITLE)
+        root.configure(bg=CARD)
+        root.resizable(False, False)
+        root.protocol("WM_DELETE_WINDOW", self.cancel)  # 按右上角關掉當成「取消更新」
+        root.update_idletasks()
+        x = (root.winfo_screenwidth() - root.winfo_reqwidth()) // 2
+        y = (root.winfo_screenheight() - root.winfo_reqheight()) // 3
+        root.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+
+    def run(self):
+        self.updater.start()
+        self.tick()
+        self.root.wait_variable(self.done)
+        self.frame.destroy()
+        self.root.protocol("WM_DELETE_WINDOW", self.root.destroy)
+        self.root.resizable(True, True)
+        # 主視窗放在螢幕中間偏上（小視窗的位置放主視窗，下面會超出螢幕）
+        x = (self.root.winfo_screenwidth() - MAIN_SIZE[0]) // 2
+        y = (self.root.winfo_screenheight() - MAIN_SIZE[1]) // 3
+        self.root.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        return self.restarting
+
+    def tick(self):
+        if self.stage == "done":
+            return
+        u = self.updater
+        if self.stage == "checking":
+            if u.checked and u.new_version:
+                self.ask()
+            elif u.checked or time.time() - self.started > CHECK_WAIT_SECONDS:
+                # 沒有新版、檢查失敗，或網路太慢（在背景繼續檢查、下載）：先打開程式
+                self.finish(False)
+                return
+        elif self.stage == "asking":
+            left = math.ceil(self.deadline - time.time())
+            if left <= 0:
+                self.go_download()
+            else:
+                self.update_now.configure(text=f"現在更新（{left}）")
+        elif self.stage == "downloading":
+            if u.downloaded:
+                self.apply()
+                return
+            if u.failed:
+                self.finish(False)
+                return
+            self.status.configure(text=f"正在下載新版（{u.new_version}）… {u.percent}%")
+            self.bar.configure(value=u.percent)
+        self.root.after(100, self.tick)
+
+    def ask(self):
+        self.stage = "asking"
+        self.deadline = time.time() + AUTO_UPDATE_SECONDS
+        self.status.configure(text=f"有新版（{self.updater.new_version}），倒數完會自動更新。", fg=TEXT)
+        self.update_now.configure(text=f"現在更新（{AUTO_UPDATE_SECONDS}）")
+        self.buttons.pack(anchor="e", pady=(20, 0))
+
+    def go_download(self):
+        """按了「現在更新」或倒數完：等下載完就換上（下載在找到新版時就開始了）"""
+        if self.stage != "asking":
+            return
+        self.stage = "downloading"
+        self.update_now.pack_forget()
+        self.bar.stop()
+        self.bar.configure(mode="determinate", value=self.updater.percent)
+
+    def cancel(self):
+        """按了「取消更新」或關掉小視窗：這次不換，先打開程式。已經開始的下載會下載完，下次換比較快"""
+        if self.stage in ("asking", "downloading"):
+            self.updater.cancelled = True
+            self.finish(False)
+        elif self.stage == "checking":
+            self.finish(False)
+
+    def apply(self):
+        self.stage = "applying"
+        self.buttons.pack_forget()
+        if not self.updater.apply_and_restart(self.restart_args):
+            self.finish(False)  # 換不成就用目前的版本
+            return
+        self.status.configure(text="正在換成新版，程式會自己重新打開…")
+        self.bar.configure(value=100)
+        # 留一下讓人看到「會自己重新打開」；Velopack 等程式結束才開始換
+        self.root.after(800, self.finish_restart)
+
+    def finish_restart(self):
+        self.finish(True)
+
+    def finish(self, restarting):
+        self.stage = "done"
+        self.restarting = restarting
+        self.bar.stop()
+        self.done.set(True)
+
+
 class App:
-    def __init__(self, root, first_file=None):
+    def __init__(self, root, first_file=None, updater=None, just_updated=False):
         self.root = root
         self.q = queue.Queue()
         self.scan_lines = []  # 掃描的譜：annotate_scan 的紀錄（背景執行緒寫，做完才交給視窗）
         self.reading_since = None  # 電腦辨識開始的時間，畫面顯示已經等了多久
         self.reading_pages = 0
-        self.reading_fill = False  # 勾了塗黑再辨識一次：時間多一倍
+        self.reading_fill = False  # 音符是網點印的，正在塗黑再辨識一次：時間多一倍
         self.reading_name = ""
         self.log_shown = False
         self.busy = False
         root.title(f"{APP_TITLE} {VERSION}")
-        root.geometry("660x690")
-        root.minsize(560, 675)  # 再窄「塗黑再認一次」那項就要換行，會擠到下面
+        root.geometry(f"{MAIN_SIZE[0]}x{MAIN_SIZE[1]}")
+        root.minsize(540, 655)  # 再小，最下面的字會被切掉
         root.configure(bg=BG)
-
-        family = {"win32": "Microsoft JhengHei UI", "darwin": "PingFang TC"}.get(sys.platform, "")
-        if family:
-            for name in ("TkDefaultFont", "TkTextFont", "TkHeadingFont", "TkMenuFont"):
-                tkfont.nametofont(name).configure(family=family)
-        self.fonts = {
-            "title": tkfont.Font(family=family, size=22, weight="bold"),
-            "head": tkfont.Font(family=family, size=15, weight="bold"),
-            "card": tkfont.Font(family=family, size=16, weight="bold"),
-            "body": tkfont.Font(family=family, size=14),
-            "bold": tkfont.Font(family=family, size=14, weight="bold"),
-            "small": tkfont.Font(family=family, size=12),
-            "badge": tkfont.Font(family=family, size=10, weight="bold"),
-            "log": tkfont.Font(family=family, size=11),
-        }
+        self.fonts = make_fonts()
         f = self.fonts
 
         frame = tk.Frame(root, bg=BG, padx=24, pady=16)
         frame.pack(fill="both", expand=True)
         tk.Label(frame, text=APP_TITLE, font=f["title"], bg=BG, fg=TEXT).pack(anchor="w")
         tk.Label(frame, text="在人聲五線譜的上下方標出簡譜數字。", font=f["body"], bg=BG, fg=MUTED).pack(anchor="w")
-        # 視窗最下面寫版本和日期；打開時上網看有沒有新版，有的話換成提醒（show_update）
+        # 視窗最下面寫版本和日期。會自動更新的：背景下載好新版時換成提醒（watch_update）；
+        # 不會自動更新的：打開時上網看有沒有新版，有的話換成提醒（show_update）
+        self.updater = updater
+        self.update_shown = False
+        auto = updater is not None and updater.can_update
+        if auto and just_updated:
+            text = f"剛換成新版：{VERSION_DATE}的版本（{VERSION}）。\n有新版時，開程式會自動更新。"
+        elif auto:
+            text = f"這是 {VERSION_DATE}的版本（{VERSION}）。\n有新版時，開程式會自動更新。"
+        else:
+            text = (f"這是 {VERSION_DATE}的版本（{VERSION}），有新版時這裡會提醒。\n"
+                    f"標得不對時，先到 {WEB} 看有沒有新版。")
         self.foot = tk.Frame(frame, bg=BG)
         self.foot.pack(side="bottom", fill="x", pady=(8, 0))
-        self.version_label = tk.Label(self.foot, text=f"這是 {VERSION_DATE}的版本（{VERSION}），有新版時這裡會提醒。\n"
-                                                      f"標得不對時，先到 {WEB} 看有沒有新版。",
-                                      font=f["small"], bg=BG, fg=MUTED, justify="left")
+        self.version_label = tk.Label(self.foot, text=text, font=f["small"], bg=BG, fg=MUTED, justify="left")
         self.version_label.pack(anchor="w")
 
         # 第一頁選設定、選譜的種類；第二頁顯示處理中、結果（一個畫面只做一件事）
@@ -418,7 +669,8 @@ class App:
         self.show_page(self.page_choose)
 
         root.after(100, self.poll)
-        threading.Thread(target=self.check_update, daemon=True).start()
+        if not auto:
+            threading.Thread(target=self.check_update, daemon=True).start()
         if first_file:
             root.after(300, lambda: self.start(first_file))
 
@@ -446,11 +698,6 @@ class App:
         self.chart = tk.BooleanVar(value=False)
         tk.Checkbutton(box, text="第一頁左上角附上升降記號對照圖", variable=self.chart, font=f["body"],
                        bg=CARD, activebackground=CARD, highlightthickness=0).pack(anchor="w")
-        self.fill = tk.BooleanVar(value=False)
-        self.fill_box = tk.Checkbutton(box, text=FILL_TEXT, variable=self.fill, font=f["body"], justify="left",
-                                       bg=CARD, activebackground=CARD, highlightthickness=0)
-        self.fill_box.pack(anchor="w")
-        box.bind("<Configure>", self.wrap_fill)
 
         tk.Label(page, text="② 您手上的譜是哪一種？", font=f["head"], bg=BG, fg=TEXT).pack(anchor="w", pady=(16, 6))
         # 兩個功能分開兩張卡片（負責人決定新功能另做按鈕，不塞進原本的「選擇 PDF 檔」）
@@ -567,14 +814,10 @@ class App:
         """大字的提示框（系統的提示框字太小），回傳按了第幾個按鈕；按 Esc 或右上角關掉當成最後一個"""
         return Dialog(self, title, text, buttons, tone).choice
 
-    def wrap_fill(self, event):
-        """塗黑那一項字比較長，照框的寬度換行，不然左邊的勾勾會被切掉"""
-        self.fill_box.configure(wraplength=max(event.width - 60, 150))
-
     def read_options(self):
         """視窗上的設定在這裡讀好再交給背景執行緒：背景執行緒不碰 tkinter"""
         return {"size": self.size.get(), "blank": self.blank.get(), "chart": self.chart.get(),
-                "letters": self.letters.get() == 1, "colored": self.colored.get() == 1, "fill": self.fill.get()}
+                "letters": self.letters.get() == 1, "colored": self.colored.get() == 1}
 
     # 打譜軟體匯出的 PDF
 
@@ -685,12 +928,14 @@ class App:
         self.set_busy(True, mode="indeterminate")
         self.reading_name = os.path.basename(path)
         options = self.read_options()
-        self.reading_fill = options["fill"]
+        self.reading_fill = False
         self.show_status("準備電腦辨識…", "busy", [(f"〈{self.reading_name}〉", "body")])
         threading.Thread(target=self.scan_work, args=(path, audiveris_path(), options), daemon=True).start()
 
     def scan_log(self, text):
         self.scan_lines.append(text)
+        if text == scan2jianpu.FILL_LOG:
+            self.reading_fill = True
         self.q.put(("log", text))
 
     def scan_work(self, path, exe, options):
@@ -710,9 +955,7 @@ class App:
             started = time.time()
             limit = 120 + 60 * pages
             try:
-                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit, fill=options["fill"],
-                                                hint=f"提醒：這份譜的音符是灰色小點點印的，電腦可能漏認很多音。"
-                                                     f"可以勾選「{FILL_TEXT}」再轉一次。")
+                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit, auto_fill=True)
             except subprocess.TimeoutExpired:
                 self.q.put(("scan-fail", f"電腦辨識太久（超過 {limit // 60} 分鐘），沒有完成。\n"
                                          "可以把這份譜傳給維護的人看看。"))
@@ -760,9 +1003,11 @@ class App:
         """電腦辨識中：每秒更新已經等了多久"""
         sec = int(time.time() - self.reading_since)
         per_page = "一分鐘" if self.reading_fill else "半分鐘"
-        self.show_status(f"電腦辨識中…已經 {sec // 60} 分 {sec % 60:02d} 秒", "busy", [
-            (f"〈{self.reading_name}〉共 {self.reading_pages} 頁，每頁大約{per_page}。", "body"),
-            ("辨識完會接著標簡譜，請稍等，不要關掉視窗。", "muted")])
+        rows = [(f"〈{self.reading_name}〉共 {self.reading_pages} 頁，每頁大約{per_page}。", "body")]
+        if self.reading_fill:
+            rows.append(("這份譜的音符是灰色小點點印的，電腦正在塗黑再認一次，要多等一些時間。", "muted"))
+        rows.append(("辨識完會接著標簡譜，請稍等，不要關掉視窗。", "muted"))
+        self.show_status(f"電腦辨識中…已經 {sec // 60} 分 {sec % 60:02d} 秒", "busy", rows)
 
     def finish_scan(self, marked, clean, r, notes):
         self.set_busy(False)
@@ -802,6 +1047,29 @@ class App:
         FlatButton(bar, "下載新版", lambda: webbrowser.open(DOWNLOAD_PAGE), f["body"]).pack(side="right")
         tk.Label(bar, text="有新版了，請重新下載", font=f["bold"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
         tk.Label(bar, text=f"最新是 {date}的 {tag}", font=f["small"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
+        self.fit_height()
+
+    def watch_update(self):
+        """會自動更新的：開程式時檢查太久、先打開了程式，背景下載好新版時，視窗最下面提醒關掉再開。
+        用到一半不換版（會中斷正在標的譜），關掉程式時才換（Updater.apply_on_exit）"""
+        u = self.updater
+        if self.update_shown or u is None or not u.downloaded or u.cancelled or u.applying:
+            return
+        self.update_shown = True
+        f = self.fonts
+        self.version_label.pack_forget()
+        bar = tk.Frame(self.foot, bg=WARN_BG, padx=12, pady=8, highlightthickness=1, highlightbackground=ORANGE)
+        bar.pack(fill="x")
+        tk.Label(bar, text=f"新版（{u.new_version}）已經下載好", font=f["bold"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
+        tk.Label(bar, text="關掉程式再打開，就是新版", font=f["small"], bg=WARN_BG, fg=TEXT).pack(anchor="w")
+        self.fit_height()
+
+    def fit_height(self):
+        """提醒比原本那行高：視窗不夠高時拉高，不然「不確定是哪一種？」那行會被擠掉"""
+        self.root.update_idletasks()
+        need = self.root.winfo_reqheight()
+        if self.root.winfo_height() < need:
+            self.root.geometry(f"{self.root.winfo_width()}x{need}")
 
     # 背景執行緒的消息
 
@@ -848,6 +1116,7 @@ class App:
             pass
         if self.reading_since is not None:
             self.show_reading()
+        self.watch_update()
         self.root.after(200, self.poll)
 
 
@@ -908,13 +1177,33 @@ class Dialog:
 
 
 def main():
+    just_updated = start_velopack()  # 一定要最先跑：安裝、移除時會在這裡結束
     if len(sys.argv) > 2 and sys.argv[1] == "--check":
         sys.exit(self_check(sys.argv[2]))
     # 拖到圖示上的檔案不管副檔名都收，不是 PDF 的由 annotate() 檢查、跳提示
     first = sys.argv[1] if len(sys.argv) > 1 and os.path.isfile(sys.argv[1]) else None
     root = tk.Tk()
-    App(root, first)
+    updater = Updater()
+    if updater.can_update and not just_updated:
+        restart_args = []
+        if first:
+            restart_args = [first]  # 換好新版重新打開時，接著標拖進來的那份
+        if UpdateSplash(root, updater, restart_args).run():
+            root.destroy()
+            return
+    App(root, first, updater, just_updated)
+    root.after(300, show_window, root)
     root.mainloop()
+    updater.apply_on_exit()
+
+
+def show_window(root):
+    """視窗拉到最前面。換好新版自己重新打開時，視窗會是縮小在工作列上的（Velopack 用不顯示的方式啟動），
+    不拉出來的話，使用者會以為程式沒打開"""
+    if root.state() == "iconic":
+        root.deiconify()
+    root.lift()
+    root.focus_force()
 
 
 if __name__ == "__main__":

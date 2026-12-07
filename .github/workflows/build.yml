@@ -2,6 +2,7 @@
 # main 上改到桌面版、打包相關的檔案也會打包檢查一次（不發 Release），推標籤前先確定打包得起來。
 # 也可以在 GitHub 網頁的 Actions →「打包桌面版」→ Run workflow 手動執行（結果在該次執行的 Artifacts）。
 # v1.2 起一起包進讀掃描譜用的 Audiveris（AGPL，沒有修改），桌面版自己就能標掃描的譜，不用等排程。
+# Windows 版做成安裝檔（Velopack），裝好的程式開的時候會自己到 Releases 找新版、更新；Mac 版照舊是 zip，有新版時只提醒。
 name: 打包桌面版
 
 on:
@@ -24,6 +25,7 @@ env:
   PYTHONUTF8: "1"  # GitHub 的 Windows 主機預設編碼不支援中文，印中文會失敗
   AUDIVERIS_VERSION: "5.11.0"  # 換版本前先在自己電腦用 scan2jianpu.py 試過；app_gui.py 找的位置不用改
   AUDIVERIS_URL: https://github.com/Audiveris/audiveris/releases/download
+  VPK_VERSION: "1.2.161"  # 做安裝檔的工具 vpk；要跟 requirements.txt 的 velopack 一樣，升級時兩邊一起改
 
 jobs:
   build:
@@ -107,7 +109,6 @@ jobs:
           $java = Test-Path "dist/五線譜加簡譜/_internal/Audiveris/runtime/bin/java.dll"
           Write-Output "::notice title=Audiveris 複製進程式資料夾::檔案 $n 個，有 java.dll：$java"
           if (-not $java) { throw "複製後少了 Java（runtime/bin/java.dll）" }
-          Compress-Archive -Path "dist/五線譜加簡譜" -DestinationPath "jianpu-Windows.zip"
 
       # Audiveris.app 放在 Contents/Helpers（Apple 放附屬程式的位置），放好再整個重新簽章
       - name: 打包（Mac）
@@ -158,10 +159,67 @@ jobs:
         shell: bash
         run: python tests/selftest.py
 
-      - uses: actions/upload-artifact@v4
+      # 版本號：標籤 v1.10 → 1.10.0（Velopack 要三段）；main 上的打包檢查用 app_gui.py 的 VERSION。
+      # 推標籤時先下載上一版的完整更新檔，才做得出只含差異的更新檔（Audiveris 每版都一樣，差異很小）。
+      # 只把這一版的檔案放進 upload/：上一版的完整更新檔已經在上一版的 Release 裡，程式會到各版的 Release 找
+      - name: 做安裝檔（Windows）
+        if: runner.os == 'Windows'
+        run: |
+          dotnet tool install -g vpk --version $env:VPK_VERSION
+          $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          $code = (Select-String -Path app_gui.py -Pattern '^VERSION = "(v[0-9.]+)"').Matches[0].Groups[1].Value
+          $isTag = "${{ github.ref_type }}" -eq "tag"
+          if ($isTag -and ("${{ github.ref_name }}" -ne $code)) {
+            throw "標籤 ${{ github.ref_name }} 跟 app_gui.py 的 VERSION（$code）不一樣：先改 VERSION 再推標籤"
+          }
+          $ver = $code.TrimStart("v")
+          if ($ver.Split(".").Count -eq 2) { $ver += ".0" }
+          New-Item -ItemType Directory -Force releases, upload | Out-Null
+          if ($isTag) {
+            vpk download github --repoUrl "https://github.com/${{ github.repository }}" --token "${{ secrets.GITHUB_TOKEN }}" -o releases
+            if ($LASTEXITCODE -ne 0) {
+              Write-Output "::notice title=上一版的更新檔::Releases 裡沒有上一版的更新檔（第一次發安裝版），這次只做完整的"
+              $global:LASTEXITCODE = 0
+            }
+          }
+          vpk pack --packId Staff2Jianpu --packVersion $ver --packDir "dist/五線譜加簡譜" --mainExe "五線譜加簡譜.exe" --packTitle "五線譜加簡譜" --noPortable -o releases
+          if ($LASTEXITCODE -ne 0) { throw "vpk pack 失敗" }
+          $files = @("Staff2Jianpu-win-Setup.exe", "Staff2Jianpu-$ver-full.nupkg", "releases.win.json")
+          if (Test-Path "releases/Staff2Jianpu-$ver-delta.nupkg") { $files += "Staff2Jianpu-$ver-delta.nupkg" }
+          foreach ($f in $files) { Copy-Item "releases/$f" upload/ }
+          $list = (Get-ChildItem upload | ForEach-Object { "$($_.Name) $([math]::Round($_.Length / 1MB, 1)) MB" }) -join " / "
+          Write-Output "::notice title=安裝檔（$ver）::$list"
+
+      # 用安裝檔裝起來再檢查一次：裝好的程式要認得自己是安裝版，不然不會自動更新（而且不會報錯）
+      - name: 檢查裝好的程式（Windows）
+        if: runner.os == 'Windows'
+        run: |
+          Start-Process "releases/Staff2Jianpu-win-Setup.exe" -ArgumentList "--silent" -Wait
+          $code = (Select-String -Path app_gui.py -Pattern '^VERSION = "(v[0-9.]+)"').Matches[0].Groups[1].Value
+          $ver = $code.TrimStart("v")
+          if ($ver.Split(".").Count -eq 2) { $ver += ".0" }
+          $p = Start-Process "$env:LOCALAPPDATA\Staff2Jianpu\current\五線譜加簡譜.exe" -ArgumentList "--check", "`"$PWD\check-installed.txt`"" -Wait -PassThru
+          $text = "沒有產生 check-installed.txt"
+          if (Test-Path check-installed.txt) { $text = Get-Content -Raw -Encoding utf8 check-installed.txt }
+          Write-Output ("::notice title=裝好後的檢查（結束碼 $($p.ExitCode)）::" + ($text -replace "%", "%25" -replace "`r", "" -replace "`n", "%0A"))
+          if ($p.ExitCode -ne 0) { throw "裝好的程式檢查沒通過" }
+          if (-not $text.Contains("安裝版：$ver")) { throw "裝好的程式沒認出自己是安裝版（$ver），不會自動更新" }
+
+      - name: 上傳打包結果（Windows）
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
         with:
-          name: 五線譜加簡譜-${{ matrix.label }}
-          path: jianpu-${{ matrix.label }}.zip
+          name: 五線譜加簡譜-Windows
+          path: upload/
+          if-no-files-found: error
+
+      - name: 上傳打包結果（Mac）
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
+        with:
+          name: 五線譜加簡譜-Mac
+          path: jianpu-Mac.zip
+          if-no-files-found: error
 
   # 兩版都打包、檢查成功才放到 Releases：只有一版成功就發的話，另一版的「最新版」下載連結會找不到檔案
   release:
@@ -175,17 +233,21 @@ jobs:
           merge-multiple: true
 
       # 下載檔的檔名只能用英文：GitHub 會把中文字刪掉（v1.0 曾變成「-Windows.zip」）。
-      # zip 裡面的程式名稱照樣是中文，解壓縮後看得到「五線譜加簡譜」
+      # 程式名稱照樣是中文，裝好、解壓縮後看得到「五線譜加簡譜」。
+      # 🚨 Windows 的檔名不要改：網頁的下載按鈕、裝好的程式找新版（releases.win.json、.nupkg）都靠這幾個名字
       - name: 放到 Releases
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            out/jianpu-Windows.zip
+            out/Staff2Jianpu-win-Setup.exe
+            out/*.nupkg
+            out/releases.win.json
             out/jianpu-Mac.zip
           body: |
-            Windows 電腦：下載 jianpu-Windows.zip，按右鍵選「全部解壓縮」，打開解開的「五線譜加簡譜」資料夾，點兩下「五線譜加簡譜.exe」
-            Mac（Apple 晶片，M1 以後）：下載 jianpu-Mac.zip，解壓縮後點兩下「五線譜加簡譜」
-            這一版起也能標掃描或拍照的譜（試用），在自己電腦上辨識，不用等。所以檔案比較大（約 170 MB）。
+            Windows 電腦：下載 Staff2Jianpu-win-Setup.exe，點兩下就會裝好、打開，桌面多一個「五線譜加簡譜」。之後有新版時，開程式會自動更新
+            Mac（Apple 晶片，M1 以後）：下載 jianpu-Mac.zip，解壓縮後點兩下「五線譜加簡譜」（Mac 版不會自動更新，有新版時視窗最下面會提醒）
+            .nupkg、releases.win.json 是 Windows 版自動更新用的，不用下載。
+            能標掃描或拍照的譜（試用），在自己電腦上辨識，不用等。所以檔案比較大（約 170 MB）。
             不想安裝的話，直接用網頁版：https://jianpu.liming-tjc.org/
             第一次開被系統擋住的處理方法，請看說明：https://github.com/TJC-KM/staff2jianpu#readme
             讀掃描譜用的是 Audiveris ${{ env.AUDIVERIS_VERSION }}（GNU AGPL-3.0，沒有修改），原始碼：https://github.com/Audiveris/audiveris/tree/${{ env.AUDIVERIS_VERSION }}

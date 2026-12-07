@@ -33,11 +33,14 @@ from staff2jianpu import (KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, St
                           mark_text, match_line_break_ties, measures, part_color, part_of)
 
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
-DOTTED_SHARE = 0.35  # 認到的符頭有這麼多是灰色網點（裡面夾白點），沒勾塗黑時提醒可以勾
+# 認到的符頭有這麼多是灰色網點（裡面夾白點），桌面版就自動塗黑再認一次、命令列提醒可以加 --fill。
+# 網點譜最低的 Magical Kingdom 量到 0.43；印得清楚的 look-at-the-world 量到 0.36（用塗黑的結果男高會差一個八度）
+DOTTED_SHARE = 0.4
 NEW_HEAD_GRADE = 0.5  # 塗黑後才認到的符頭，形狀的把握（grade）要這麼多才用：拍號的數字會被當成 0.2～0.48 的空心符頭
 DOT_EDGE = 0.5  # 形狀的把握不夠、原圖那裡黑白交界又佔這麼多以上（細的灰色網點）的符頭還是用：網點的音 0.7～0.85，數字、譜號、升降記號 0.34 以下
 NEW_CLEF_CTX = 0.9  # 塗黑後才認到的譜號，把握（ctx-grade）要這麼多才用：真的譜號 0.93 以上，認錯的 0.55～0.76
 FILL_GAIN = 0.01  # 塗黑後有把握的符頭要多這個比例才用：只多一點點的是 Audiveris 每次認法不同，換了不一定比較好
+FILL_LOG = "把音符的網點塗黑，再辨識一次（每頁約 20 秒）…"  # 桌面版看到這行就改說「每頁大約一分鐘」
 CANCEL_GAP = 2.5  # 行頭調號離譜號超過這麼多線距、中間又有直的筆畫，就是先印了還原記號（真的轉調）：平常 0～2，印了 3 個還原記號 3.5
 # 調號第一個記號的位置（Audiveris 的 pitch，0 是中間那條線、往上是負的）：(是不是低音譜號, 升 1／降 -1)
 FIRST_ALTER = {(False, 1): -4, (False, -1): 0, (True, 1): -2, (True, -1): 2}
@@ -58,12 +61,14 @@ def find_audiveris(given):
     return None
 
 
-def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None):
+def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None, auto_fill=False):
     """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
     頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
     .omr 的座標是照頁面比例換回原檔的，不受影響。
     fill：符頭是灰色網點印的，Audiveris 會當成空心音符或整個漏掉。勾了就把網點塗黑再認一次，
-    有把握的符頭多 FILL_GAIN 以上才用塗黑的結果。沒勾時照原本只認一次，網點印的譜用 log 說 hint（給 None 就不說）。
+    有把握的符頭多 FILL_GAIN 以上才用塗黑的結果。
+    auto_fill：沒勾 fill 時，認到的符頭有 DOTTED_SHARE 以上是網點，就自動塗黑再認一次（桌面版用），其他譜照原本只認一次。
+    兩個都沒有時照原本只認一次，網點印的譜用 log 說 hint（給 None 就不說）。
     timeout（秒）：每次跑 Audiveris 超過就停掉，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）；
     塗黑那次超過時間就用第一次的結果"""
     tmp = tempfile.mkdtemp()
@@ -84,10 +89,12 @@ def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None):
         if omr is None:
             return None
         if not fill:
-            if hint and dotted_share(src, omr) >= DOTTED_SHARE:
+            if not (auto_fill or hint) or dotted_share(src, omr) < DOTTED_SHARE:
+                return omr
+            if not auto_fill:
                 log(hint)
-            return omr
-        log("把音符的網點塗黑，再辨識一次（每頁約 20 秒）…")
+                return omr
+        log(FILL_LOG)
         filled = os.path.join(tmp, "filled", "score.pdf")
         fill_dots(src, filled)
         try:

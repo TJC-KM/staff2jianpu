@@ -33,8 +33,8 @@ except ImportError:
     velopack = None
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.9"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
-VERSION_DATE = "2026 年 12 月 5 日"
+VERSION = "v1.10"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION_DATE = "2026 年 12 月 7 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 # 寫數字或英文字、藍色或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
 WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]

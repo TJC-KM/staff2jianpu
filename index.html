@@ -271,15 +271,16 @@
     <p class="scan-intro">掃描或拍照的譜，從網頁送出要等 1～2 小時；用電腦版在自己電腦上標，<strong>10 分鐘內就好</strong>，不用等冠勉的電腦幫忙轉檔。</p>
     <p class="scan-intro">打譜軟體匯出的 PDF 也能標，一樣幾秒就好。</p>
     <div class="dl" id="dl">
-      <a class="big-btn" id="dl-win" href="https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Windows.zip">下載 Windows 版</a>
+      <a class="big-btn" id="dl-win" href="https://github.com/TJC-KM/staff2jianpu/releases/latest/download/Staff2Jianpu-win-Setup.exe">下載 Windows 版</a>
       <a class="big-btn plain" id="dl-mac" href="https://github.com/TJC-KM/staff2jianpu/releases/latest/download/jianpu-Mac.zip">下載 Mac 版</a>
     </div>
-    <p class="hint">檔案約 170 MB。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
+    <p class="hint">檔案約 170 MB。Windows 版是安裝檔，裝好後有新版時會自己更新。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
     <!-- 發新版時跟 app_gui.py 的 VERSION、VERSION_DATE 一起改：這一行寫新版改了什麼，下面的清單最上面加一行 -->
-    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 5 日</strong>的版本（v1.9）：修正掃描的譜標錯：有些行沒認到調號、或沒認出轉調，整段數字標錯；有些譜男聲那一行被當成鋼琴，沒有標數字。電腦版不會自己更新，視窗最下面寫的不是 v1.9，請重新下載。</p>
+    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 7 日</strong>的版本（v1.10）：Windows 版改成安裝檔，裝好後有新版時，開程式會自動更新，不用再重新下載。掃描的譜不用再勾「塗黑再認一次」，電腦看到音符是灰色小點點印的，會自己塗黑再認一次。Windows 版視窗最下面寫的不是 v1.10，請下載安裝檔裝一次；Mac 版請重新下載。</p>
     <details id="dl-notes">
       <summary>每一版改了什麼？</summary>
       <ul class="versions">
+        <li>v1.10（12 月 7 日）：Windows 版改成安裝檔，裝好後有新版時開程式會自動更新（Mac 版沒有）；掃描的譜拿掉「塗黑再認一次」的勾選，電腦看到音符是灰色小點點印的，會自己塗黑再認一次</li>
         <li>v1.9（12 月 5 日）：<strong>修正標錯</strong>：掃描的譜有些行沒認到調號、或調號前面印了還原記號的轉調沒認出來，整段數字標錯；鋼琴只認到一條時，男聲那一行被當成鋼琴，沒有標數字</li>
         <li>v1.8（12 月 5 日）：掃描的譜多一個選項「音符是灰色小點點的：塗黑再認一次」：影印的譜音符印成灰色小點點時，電腦常常漏認，勾了再轉一次可以標到比較多音（等的時間多一倍）</li>
         <li>v1.7（12 月 5 日）：<strong>修正標錯</strong>：掃描的譜有些行的譜號被電腦認錯，整行數字差兩個音；鋼琴跟人聲被同一個大括號框住時，鋼琴也標了數字；有些影印機掃的譜，數字橫躺、位置全錯</li>
@@ -295,16 +296,17 @@
       <summary>下載後怎麼打開？</summary>
       <p class="os">Windows</p>
       <ol>
-        <li>在下載的 jianpu-Windows.zip 上按右鍵，選「全部解壓縮」</li>
-        <li>打開解開的「五線譜加簡譜」資料夾，點兩下「五線譜加簡譜.exe」</li>
-        <li>第一次出現「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」</li>
+        <li>點兩下下載的 Staff2Jianpu-win-Setup.exe（瀏覽器問要不要保留這個檔案時，選「保留」）</li>
+        <li>出現「Windows 已保護您的電腦」：按「其他資訊」→「仍要執行」</li>
+        <li>不用按「下一步」，等一下就裝好、自己打開，桌面多一個「五線譜加簡譜」，以後從這裡打開</li>
+        <li>以前下載、解壓縮的「五線譜加簡譜」資料夾不會自己更新，可以刪掉</li>
       </ol>
       <p class="os">Mac</p>
       <ol>
         <li>點兩下下載的 jianpu-Mac.zip 解開，再點兩下「五線譜加簡譜」</li>
         <li>第一次出現「無法打開」：先按「完成」，到「系統設定 → 隱私權與安全性」，往下找到這個程式，按「強制打開」（有的版本叫「仍要打開」），輸入電腦密碼</li>
       </ol>
-      <p>重新下載的新版一樣解開來用，舊的那一份可以刪掉。</p>
+      <p>Windows 版裝好後會自己更新，不用再下載。Mac 版重新下載的新版一樣解開來用，舊的那一份可以刪掉。</p>
     </details>
   </section>
 </main>

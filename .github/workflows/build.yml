@@ -169,6 +169,32 @@ jobs:
           trap { Write-Output ("::error title=做安裝檔失敗::" + ("$_" -replace "%", "%25")); break }
           dotnet tool install -g vpk --version $env:VPK_VERSION
           $env:PATH += ";$env:USERPROFILE\.dotnet\tools"
+          # vpk 用它附的 zstd.exe 做差異更新檔。zstd 照系統語言讀檔名，GitHub 的主機是英文，讀不到「五線譜加簡譜.exe」：
+          # 在 zstd.exe 裡寫進「檔名用 UTF-8」的設定。新版 vpk 沒附 zstd.exe 的話就跳過
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public class ExeResource {
+              [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+              public static extern IntPtr BeginUpdateResource(string file, bool deleteExisting);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              public static extern bool UpdateResource(IntPtr handle, IntPtr type, IntPtr name, ushort language, byte[] data, uint size);
+              [DllImport("kernel32.dll", SetLastError = true)]
+              public static extern bool EndUpdateResource(IntPtr handle, bool discard);
+          }
+          "@
+          $zstd = Get-ChildItem -Recurse -File -Filter zstd.exe "$env:USERPROFILE\.dotnet\tools\.store\vpk" -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($zstd) {
+            $manifest = [System.Text.Encoding]::UTF8.GetBytes('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1"><application><windowsSettings><activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage></windowsSettings></application></assembly>')
+            # 改複製出來的那份再蓋回去：原檔被執行過的話可能鎖著，直接改會失敗
+            $copy = Join-Path ([System.IO.Path]::GetTempPath()) "zstd-utf8.exe"
+            Copy-Item -Force $zstd.FullName $copy
+            $h = [ExeResource]::BeginUpdateResource($copy, $false)
+            $ok = ($h -ne [IntPtr]::Zero) -and [ExeResource]::UpdateResource($h, [IntPtr]24, [IntPtr]1, 0, $manifest, $manifest.Length)
+            if ($h -ne [IntPtr]::Zero) { $ok = [ExeResource]::EndUpdateResource($h, -not $ok) -and $ok }
+            if ($ok) { Copy-Item -Force $copy $zstd.FullName }
+            Write-Output "::notice title=zstd 讀中文檔名::改好了：$ok（$($zstd.FullName)）"
+          }
           $code = (Select-String -Path app_gui.py -Pattern '^VERSION = "(v[0-9.]+)"').Matches[0].Groups[1].Value
           $isTag = "${{ github.ref_type }}" -eq "tag"
           if ($isTag -and ("${{ github.ref_name }}" -ne $code)) {
@@ -193,9 +219,17 @@ jobs:
             }
           }
           # vpk 的輸出最後幾行寫成錯誤訊息：GitHub 上沒登入看不到紀錄，錯誤訊息用 API 讀得到
-          $out = vpk pack --packId Staff2Jianpu --packVersion $ver --packDir "dist/五線譜加簡譜" --mainExe "五線譜加簡譜.exe" --packTitle "五線譜加簡譜" --noPortable -o releases 2>&1 | ForEach-Object { "$_" }
+          $pack = @("pack", "--packId", "Staff2Jianpu", "--packVersion", $ver, "--packDir", "dist/五線譜加簡譜", "--mainExe", "五線譜加簡譜.exe", "--packTitle", "五線譜加簡譜", "--noPortable", "-o", "releases")
+          $out = vpk @pack 2>&1 | ForEach-Object { "$_" }
           $exit = $LASTEXITCODE
           $out
+          # 差異更新檔做不出來就只做完整的：照樣能發版、能更新，只是大家更新時要下載整個程式（約 170 MB）
+          if (($exit -ne 0) -and (($out -join "`n") -match "Delta creation failed")) {
+            Write-Output "::warning title=差異更新檔做不出來::這次只做完整更新檔，更新時要下載整個程式（約 170 MB）"
+            $out = vpk @pack --delta None 2>&1 | ForEach-Object { "$_" }
+            $exit = $LASTEXITCODE
+            $out
+          }
           if ($exit -ne 0) {
             $tail = (($out | Select-Object -Last 15) | ForEach-Object { $_ -replace "%", "%25" }) -join "%0A"
             Write-Output "::error title=vpk pack 失敗（結束碼 $exit）::$tail"

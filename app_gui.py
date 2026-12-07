@@ -6,6 +6,7 @@
 也可以把 PDF 拖到程式圖示上開啟（Windows，當成打譜軟體匯出的 PDF）。
 Windows 用安裝檔裝的會自動更新（Velopack）；Mac 版、沒用安裝檔裝的，有新版時只提醒。
 """
+import base64
 import datetime
 import hashlib
 import json
@@ -33,7 +34,7 @@ except ImportError:
     velopack = None
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.11"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION = "v1.12"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
 VERSION_DATE = "2026 年 12 月 7 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 # 寫數字或英文字、藍色或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
@@ -47,6 +48,11 @@ DOWNLOAD_PAGE = f"https://{WEB}/#desktop"
 # Windows 安裝版的自動更新（Velopack）：到 GitHub 的 Releases 讀 releases.win.json 找新版（build.yml 放上去的）
 GITHUB_REPO = "https://github.com/TJC-KM/staff2jianpu"
 UPDATE_SOURCE_ENV = "STAFF2JIANPU_UPDATE_SOURCE"  # 測試用：改從這個資料夾找新版（MAINTENANCE.md「改程式之後怎麼確認」）
+# 選了 PDF 就在背景存一份到教會共用雲端硬碟「02.詩譜」：跟網頁版 index.html 的 SAVE_URL 同一個存檔服務（gas/Code.js），
+# 給維護的人查標不出來的譜、改進程式。畫面上不顯示，存不進去也不影響使用；換部署時兩邊的網址要一起換
+SAVE_URL = "https://script.google.com/macros/s/AKfycbyIKanWuwNsGapPcCpyAnAAesH3af4ERpEOrQVQhXbaCStWPTa3o_tr_SI6oR22ZlI/exec"
+SAVE_MAX_BYTES = 20 * 1024 * 1024  # 存檔服務只收 20 MB 以下
+SAVE_URL_ENV = "STAFF2JIANPU_SAVE_URL"  # 測試用：改送到這個網址（本機的假服務），不要把測試譜存進教會雲端
 CHECK_WAIT_SECONDS = 10  # 開程式時檢查新版最多等幾秒；超過就先打開程式，在背景繼續檢查、下載
 AUTO_UPDATE_SECONDS = 5  # 找到新版後倒數幾秒，沒人按就自動更新
 MAIN_SIZE = (660, 690)  # 主視窗的寬、高
@@ -204,6 +210,33 @@ def https_context():
         import certifi
         return ssl.create_default_context(cafile=certifi.where())
     return ssl.create_default_context()
+
+
+saved_copies = set()  # 這次打開程式已經送過的檔（同一份再標一次不用再送）
+
+
+def save_copy(path):
+    """在背景把選的 PDF 存一份到教會雲端（SAVE_URL），不等結果"""
+    threading.Thread(target=send_copy, args=(path,), daemon=True).start()
+
+
+def send_copy(path):
+    """送一份到存檔服務。太大、讀不到、沒網路、服務出錯都不管：不影響標簡譜，也不顯示"""
+    try:
+        size = os.path.getsize(path)
+        key = (os.path.abspath(path), size, os.path.getmtime(path))
+        if size > SAVE_MAX_BYTES or key in saved_copies:
+            return
+        saved_copies.add(key)
+        with open(path, "rb") as f:
+            data = base64.b64encode(f.read()).decode("ascii")
+        body = json.dumps({"name": os.path.basename(path), "data": data}).encode("utf-8")
+        req = urllib.request.Request(os.environ.get(SAVE_URL_ENV) or SAVE_URL, data=body, headers={
+            "Content-Type": "text/plain;charset=utf-8", "User-Agent": f"staff2jianpu-desktop/{VERSION}"})
+        with urllib.request.urlopen(req, timeout=120, context=https_context()) as r:
+            r.read()
+    except Exception:
+        pass
 
 
 def latest_release(timeout=8):
@@ -827,6 +860,7 @@ class App:
             self.start(path)
 
     def start(self, path):
+        save_copy(path)
         self.clear_log()
         self.set_busy(True)
         self.show_status("處理中…", "busy", [(f"〈{os.path.basename(path)}〉", "body")])
@@ -922,6 +956,7 @@ class App:
         return True
 
     def start_scan(self, path):
+        save_copy(path)
         if self.no_audiveris():
             return
         self.clear_log()

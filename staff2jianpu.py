@@ -167,6 +167,7 @@ COLORS = {  # 女高 紅、女低 藍、男高 綠、男低 褐
     "T": (0.00, 0.55, 0.25),
     "B": (0.62, 0.32, 0.00),
 }
+ORDER_COLORS = [COLORS[p] for p in "SATB"]  # 分不出是哪一部的行：由上到下紅、藍、綠、褐
 BLUE = (0.12, 0.31, 0.62)  # 藍色（預設）：每一部都用這個偏深的藍（#1F4F9E）
 PART_NAMES = {"S": "女高", "A": "女低", "T": "男高", "B": "男低"}
 SOLFEGE = {1: "d", 2: "r", 3: "m", 4: "f", 5: "s", 6: "l", 7: "t"}  # 寫英文字時，1～7 換成唱名的第一個字母
@@ -177,9 +178,14 @@ def mark_text(deg, letters):
     return SOLFEGE[deg] if letters else deg
 
 
-def part_color(part, colored):
-    """彩色：每一部不同顏色（COLORS）；藍色：都用同一個藍（BLUE）。"""
-    return COLORS[part] if colored else BLUE
+def line_color(st, part, colored, by_order):
+    """彩色：每一部不同顏色（COLORS）；藍色：都用同一個藍（BLUE）。
+    by_order 裡的行（order_color_systems()）不照聲部，照這條是這一行第幾條人聲上色（ORDER_COLORS）。"""
+    if not colored:
+        return BLUE
+    if st.sys in by_order:
+        return ORDER_COLORS[st.role % len(ORDER_COLORS)]
+    return COLORS[part]
 
 
 @dataclass
@@ -912,6 +918,15 @@ def part_of(st, side):
     return upper if side == "up" else lower
 
 
+def order_color_systems(vocal_staves):
+    """一頁裡，有兩條以上人聲被當成同一部的行號（例如二部、三部每部一條、都是高音譜號，又沒寫聲部名稱）。
+    彩色時這些行改成照第幾條人聲上色（line_color()），不然全部同一個顏色。"""
+    parts = defaultdict(list)
+    for st in vocal_staves:
+        parts[st.sys].append(part_of(st, "up"))
+    return {sys_no for sys_no, ps in parts.items() if len(ps) != len(set(ps))}
+
+
 def jp_octave(step, tonic_letter, ref_oct):
     return (step - (tonic_letter + 7 * ref_oct)) // 7
 
@@ -1476,6 +1491,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
             continue
         ink = InkMap(p["page"])
         shape = p["page"].new_shape()
+        by_order = order_color_systems(p["vocal"])
         for st, pairs, info in p["work"]:
             ranges = blank.get((pi, st.sys), [])
             rows = {"up": [], "down": []}
@@ -1487,7 +1503,7 @@ def annotate(pdf_in, pdf_out, size=8.0, no_dots=False, vocal_override=None,
                 _, deg, rel, step, tl = info[id(n)]
                 part = part_of(st, side)
                 octv = 0 if no_dots else jp_octave(step, tl, refs[part])
-                rows[side].append((n, mark_text(deg, letters), rel, octv, part_color(part, colored)))
+                rows[side].append((n, mark_text(deg, letters), rel, octv, line_color(st, part, colored, by_order)))
             for side, items in rows.items():
                 draw_row(shape, ink, st, side, items, size)
                 total += len(items)

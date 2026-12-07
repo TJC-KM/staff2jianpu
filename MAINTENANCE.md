@@ -9,7 +9,7 @@
 | 程式碼 | GitHub `TJC-KM/staff2jianpu`（**公開**，見最下面「授權」）。本機 push 用 TJC-KM 身分 |
 | 網頁版 | GitHub Pages，網址 https://jianpu.liming-tjc.org/ |
 | 網域 | liming-tjc.org 的 DNS 在 Cloudflare |
-| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.11，Windows 是安裝檔、會自動更新，裡面一起包了讀掃描譜用的 Audiveris） |
+| 桌面版 | GitHub Actions 打包，放在 repo 的 Releases（目前 v1.12，Windows 是安裝檔、會自動更新，裡面一起包了讀掃描譜用的 Audiveris） |
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
@@ -53,22 +53,22 @@
 - 網頁版用的 Pyodide 版本寫在 `worker.js` 最上面（目前 0.29.5，它內建讀 PDF 的 PyMuPDF）。🚨 不要直接換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版會整個不能用
 - 舊的 Intel Mac 沒有桌面版（GitHub 的 Mac 打包主機是 Apple 晶片）
 
-## 存檔服務（網頁版的原檔存一份到雲端） [維護]
+## 存檔服務（網頁版、桌面版的原檔存一份到雲端） [維護]
 
 網頁版**選了 PDF 就**在背景把原檔存一份到教會共用雲端硬碟的「02.詩譜」資料夾，不管標不標得出來、程式有沒有出錯都存。用途：
 
 - 標不出來的譜，維護的人直接拿得到，可以幫忙查、測試（2026-12-03 改成選檔就存：原本要處理完、PDF 打得開才存，程式出錯或讀譜程式沒下載成功的譜都拿不到）
 - 整理詩譜（掃描的譜之後整理轉檔用）
 
-網頁上刻意不顯示。桌面版不會存。
+網頁上刻意不顯示。桌面版 v1.12 起也會存（`app_gui.py` 的 `save_copy()`）：開始標之前在背景送，打譜軟體匯出的、掃描的都送，畫面上一樣不顯示。負責人的原話：「希望也在後台收集譜，好之後訓練優化程式。不過就背景收集就好，不用特別」（2026-12-07）。README 原本寫桌面版「譜不會傳到網路上」，同一次拿掉，改寫成會存一份到教會雲端。雲端上檔案的說明欄都寫「五線譜加簡譜網頁版」，存檔服務沒有分是哪一邊送的
 
 | 項目 | 內容 | 沒設定／做錯會怎樣 |
 |---|---|---|
 | 程式 | `gas/Code.js` | — |
-| 部署 | 網頁應用程式，執行身分「我」、存取權「所有人」。網址寫在 `index.html` 的 `SAVE_URL` | 換了新部署沒改 `SAVE_URL` → **靜默失效**：網頁照常能用，但不會再存檔 |
+| 部署 | 網頁應用程式，執行身分「我」、存取權「所有人」。網址寫在 `index.html` 和 `app_gui.py` 的 `SAVE_URL`（兩邊同一個） | 換了新部署沒改 `SAVE_URL` → **靜默失效**：網頁、桌面版照常能用，但不會再存檔（桌面版要發新版才換得到網址，舊版會一直送舊網址） |
 | 授權 🔧 | 第一次部署後，擁有者在 Apps Script 編輯器執行一次 `doGet`，按「允許」 | 沒授權 → 回「存取遭拒」，**靜默失效** |
 | 資料夾 | `gas/config.js` 的 `FOLDER_ID`（「02.詩譜」）。這個檔不放進 GitHub，換電腦要自己建：`const FOLDER_ID = "資料夾 ID";` | 🚨 換電腦沒建 `config.js` 就 `clasp push` → 雲端上的設定會被刪掉，**靜默失效**。擁有者被移出共用雲端硬碟 → 同樣失效 |
-| 送哪些檔 | 開頭是 PDF、20 MB 以下的都送（壞掉、有密碼的也送）。照片、Word 在選檔時就被擋下，不送。同一個檔案在同一次打開網頁裡換大小重做，只送第一次 | — |
+| 送哪些檔 | 開頭是 PDF、20 MB 以下的都送（壞掉、有密碼的也送）。照片、Word 在選檔時就被擋下，不送。同一個檔案在同一次打開網頁裡換大小重做，只送第一次；桌面版同一次打開程式裡同一份只送第一次 | — |
 | 重複 | 內容完全一樣的檔只存一次（指紋記在指令碼屬性 `h:<sha256>`） | 指令碼屬性上限約 500 KB，大約可記 5000 份；滿了會存不進去，**靜默失效** |
 
 - 改程式：在 `gas/` 裡 `clasp push`，再 `clasp redeploy <部署 ID> --description "說明"`（沿用同一個部署，網址不變）。部署 ID 用 `clasp deployments` 查
@@ -167,7 +167,8 @@
   Sibelius 的 Opus 字型以前完全不認得，直接用 `SONATA`。下面幾項會走到原本的路，但只會「多加」或「拿掉明顯不對的」：括弧裡的譜表一起算人聲（只多加）、頁尾每頁都印的字不算歌詞、譜表線左端括弧的短勾不算、小節號和換曲（只影響報的小節號和換曲那兩小節）
 - **新功能另外做一個按鈕**（2026-12-03）：負責人「新功能可以新增按鈕，不用做在同一個按鈕，避免影響到原有功能。功能測試完成後再討論合併按鈕。」例如讀掃描的譜，不塞進原本的「選擇 PDF 檔」
 - **打開網頁先選譜的種類**（2026-12-03）：負責人「目前網頁看起來有明顯分兩區，但沒看過的人一看可能還是覺得不知從何下手」，所以最上面先問「您手上的譜是哪一種？」，選了只顯示那一個功能，數字大小等設定兩邊共用。選過的記在瀏覽器（localStorage `kind`），網址加 `#scan` 直接打開掃描的。兩個功能的程式還是分開的，只是入口在一起。打譜軟體那邊讀到掃描的譜，提示框多一顆「改用『掃描或拍照的 PDF』送出」：`index.html` 的 `scannedProblem()` 比對 `staff2jianpu.py` `problem_message()` 的字，那邊的字改了要一起改，不然這顆按鈕**靜默**不出現
-- **寫成數字或英文字、藍色或彩色**（2026-12-03，桌面版 v1.4）：負責人「UI多一個選項，數字或英文字（預設數字）…一樣要高低音的點。UI再多一個 彩色或黑白（預設黑白）每一種模式都要加這些 這兩個控制項不用太大」，接著更正「不要黑白，單純用藍色偏深但不要太深的藍色」。英文字 1～7 = d r m f s l t（`SOLFEGE`），只在畫字時換（`mark_text()`），位置判斷、升降記號、高低音點都照數字的；彩色就是原本的分聲部顏色（`COLORS`），藍色是每一部都用 `BLUE`（#1F4F9E，比彩色裡女低的亮藍深、不到深藏青；`part_color()`）。預設從彩色改成藍色。網頁、掃描送出、桌面版都有，兩排小字放在數字大小下面；不記在瀏覽器，每次打開都是預設。桌面版多兩排，視窗預設高度 640 → 690、最小 580 → 650（不然最小時「掃描或拍照的 PDF」卡片的說明會被擠掉）
+- **寫成數字或英文字、藍色或彩色**（2026-12-03，桌面版 v1.4）：負責人「UI多一個選項，數字或英文字（預設數字）…一樣要高低音的點。UI再多一個 彩色或黑白（預設黑白）每一種模式都要加這些 這兩個控制項不用太大」，接著更正「不要黑白，單純用藍色偏深但不要太深的藍色」。英文字 1～7 = d r m f s l t（`SOLFEGE`），只在畫字時換（`mark_text()`），位置判斷、升降記號、高低音點都照數字的；彩色就是原本的分聲部顏色（`COLORS`），藍色是每一部都用 `BLUE`（#1F4F9E，比彩色裡女低的亮藍深、不到深藏青；`line_color()`）。預設從彩色改成藍色。網頁、掃描送出、桌面版都有，兩排小字放在數字大小下面；不記在瀏覽器，每次打開都是預設。桌面版多兩排，視窗預設高度 640 → 690、最小 580 → 650（不然最小時「掃描或拍照的 PDF」卡片的說明會被擠掉）
+- **二部、三部的彩色照順序上色**（2026-12-07）：負責人發現「如果不是混聲四部的譜，例如：二聲部或三聲部，它就會全部標同一個顏色」，看了改法說「照這樣改」。分聲部是看譜號（高音譜號上方女高、下方女低，低音譜號上方男高、下方男低；`part_of()`），每部各一條、都是高音譜號的譜，每一條都被當成女高，全部紅色。現在同一行裡有兩條以上人聲被當成同一部（`order_color_systems()`），彩色時那一行改成照第幾條人聲上色，由上到下紅、藍、綠、褐（`ORDER_COLORS`，第五條以後再從紅色開始）；原本分得出來的（女高女低一條、男高男低一條，或有寫 S、A、T、B 名稱的）照舊。只改顏色：數字、高低音點還是照 `part_of()` 的聲部算，同一個「女高」共用一個不加點的八度。限制：整行都在休息的那一部被藏起來的行，條數變少，顏色會跟其他行對不上；掃描的譜讀不到聲部名稱，四條分開又是 S、A、T、B 的也照順序，顏色剛好一樣
 
 ## 掃描的譜（試作中） [程式]
 
@@ -345,7 +346,7 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 | 檔案 | 內容 |
 |---|---|
 | `staff2jianpu.py` | 核心程式（網頁版、桌面版共用）。`annotate()` 是主功能，`problem_message()` 產生給使用者看的錯誤說明，`add_chart()` 放對照圖 |
-| `app_gui.py` | 桌面版視窗（tkinter，Windows、Mac 共用）：第一個畫面選設定、點譜的種類，第二個畫面顯示處理中和結果。掃描的譜呼叫一起打包的 Audiveris（`audiveris_path()`），再用 `scan2jianpu.annotate_scan()` 標。`--check 報告檔` 給打包檢查用（Windows 也檢查自動更新的元件有沒有包進去）。Windows 安裝版的自動更新在 `start_velopack()`、`Updater`（檢查、下載、換版）、`UpdateSplash`（開程式時的小視窗），環境變數 `STAFF2JIANPU_UPDATE_SOURCE` 給測試用（見「改程式之後怎麼確認」）。`staff2jianpu.py` 的提示是網頁版、桌面版共用的，桌面版能標掃描的譜，所以「掃描的譜沒辦法」那幾句在 `score_problem_text()` 換掉；`scanned_problem()` 跟網頁版 `scannedProblem()` 一樣比對 `problem_message()` 的字，那邊改了要一起改，不然**靜默**不會建議改用掃描的方式 |
+| `app_gui.py` | 桌面版視窗（tkinter，Windows、Mac 共用）：第一個畫面選設定、點譜的種類，第二個畫面顯示處理中和結果。掃描的譜呼叫一起打包的 Audiveris（`audiveris_path()`），再用 `scan2jianpu.annotate_scan()` 標。選了 PDF 就在背景存一份到教會雲端（`save_copy()`，見「存檔服務」）。`--check 報告檔` 給打包檢查用（Windows 也檢查自動更新的元件有沒有包進去）。Windows 安裝版的自動更新在 `start_velopack()`、`Updater`（檢查、下載、換版）、`UpdateSplash`（開程式時的小視窗），環境變數 `STAFF2JIANPU_UPDATE_SOURCE` 給測試用（見「改程式之後怎麼確認」）。`staff2jianpu.py` 的提示是網頁版、桌面版共用的，桌面版能標掃描的譜，所以「掃描的譜沒辦法」那幾句在 `score_problem_text()` 換掉；`scanned_problem()` 跟網頁版 `scannedProblem()` 一樣比對 `problem_message()` 的字，那邊改了要一起改，不然**靜默**不會建議改用掃描的方式 |
 | `index.html`、`worker.js` | 網頁版。`worker.js` 在背景用 Pyodide 跑 `staff2jianpu.py`，對照圖第一次勾選時才下載。`index.html` 選檔時先看檔案開頭是不是 PDF（跟 `open_pdf()` 的訊息要一起改），也負責把原檔送去存檔服務 |
 | `solfege-chart.png` | 升降記號對照圖 |
 | `share-link.js` | 右上角「複製連結」按鈕，獨立檔案，可以搬到別的專案（見下方） |
@@ -428,7 +429,7 @@ python tests/compare.py --values _test/原稿/測試-感謝譜.pdf _test/標準�
 
 - 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
-- 改了 `app_gui.py`：設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/原稿/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。Audiveris、Mac 版要推標籤讓 GitHub 打包
+- 改了 `app_gui.py`：🚨 先設環境變數 `STAFF2JIANPU_SAVE_URL=http://127.0.0.1:9/`（送不出去、不報錯），不然選的測試譜會存進教會雲端；設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/原稿/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。Audiveris、Mac 版要推標籤讓 GitHub 打包
 - 改了 Windows 版的自動更新（`start_velopack()`、`Updater`、`UpdateSplash`）：在本機打包兩個版本，裝舊的、讓它更新成新的（2026-12-07 這樣測過）
   1. 裝打包工具：`pip install pyinstaller==6.22.3 velopack==1.2.161`、`dotnet tool install -g vpk --version 1.2.161`（vpk 要先裝 .NET SDK）
   2. 把 `app_gui.py`、`staff2jianpu.py`、`scan2jianpu.py`、`solfege-chart.png` 複製到暫存資料夾，`VERSION` 改成 `v1.10`，在那裡 `pyinstaller --noconfirm --onedir --windowed --name 五線譜加簡譜 --add-data "solfege-chart.png;." app_gui.py`（不包 Audiveris，測更新用不到）

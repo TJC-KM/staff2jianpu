@@ -30,7 +30,7 @@ import numpy as np
 
 from staff2jianpu import (KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
                           at, best_ref_octaves, chart_spot, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
-                          mark_text, match_line_break_ties, measures, part_color, part_of)
+                          line_color, mark_text, match_line_break_ties, measures, order_color_systems, part_of)
 
 LOW_GRADE = 0.6  # Audiveris 的把握（ctx-grade）低於這個的符頭，圈起來請人核對
 # 認到的符頭有這麼多是灰色網點（裡面夾白點），桌面版就自動塗黑再認一次、命令列提醒可以加 --fill。
@@ -1310,6 +1310,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         ink = InkMap(p["page"])
         shape = p["page"].new_shape()
         zoom = page_zoom(p["page"])
+        by_order = order_color_systems(p["vocal"])
         for st, pairs, info in p["work"]:
             ranges = blank.get((pi, st.sys), [])
             rows = {"up": [], "down": []}
@@ -1322,7 +1323,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 _, deg, rel, step, tl = info[id(n)]
                 part = part_of(st, side)
                 octv = jp_octave(step, tl, refs[part])
-                rows[side].append((n, mark_text(deg, letters), rel, octv, part_color(part, colored)))
+                rows[side].append((n, mark_text(deg, letters), rel, octv, line_color(st, part, colored, by_order)))
                 drawn.add(id(n))
             for side, items in rows.items():
                 draw_row(shape, ink, st, side, items, size * zoom)

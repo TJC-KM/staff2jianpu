@@ -53,6 +53,66 @@
 - 網頁版用的 Pyodide 版本寫在 `worker.js` 最上面（目前 0.29.5，它內建讀 PDF 的 PyMuPDF）。🚨 不要直接換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版會整個不能用
 - 舊的 Intel Mac 沒有桌面版（GitHub 的 Mac 打包主機是 Apple 晶片）
 
+## 交接 [維護]
+
+把這個專案交給別人維護時看這一節。這裡只列重點，細節在各節。
+
+### GitHub 權限給了什麼、沒給什麼
+
+repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo 的「Settings → Collaborators」加接手的人：
+
+- 他可以：改程式、改網頁（推上 `main` 就上線）、推 `v` 開頭的標籤發新版、編輯或刪除 Releases、重跑打包。打包只用 GitHub 自帶的權杖，不用另外給他金鑰
+- 他不行（只有擁有者能做）：改網域設定（「Settings → Pages」）、把 repo 改成私有、再加別人、刪掉或轉移 repo
+- 個人帳號的協作者只有一種權限：能推就什麼都能推，沒辦法設成「只能看」或「不能發版」。所以下面「不能做的事」要交給他看
+- 🚨 repo 不要轉到別的帳號，也不要改名。已經裝好的桌面版是靠 `app_gui.py` 寫死的 `TJC-KM/staff2jianpu`（`GITHUB_REPO`、`RELEASE_API`）查新版、自動更新，網頁和 README 的下載連結也寫死這個路徑。轉走以後 GitHub 會先幫忙轉址，但原帳號之後只要再建一個同名 repo，轉址就斷了，裝好的程式**靜默**收不到更新
+
+### GitHub 以外要另外交接的
+
+給了 GitHub 權限也碰不到這些：
+
+| 項目 | 現在 | 交接時 | 沒交接會怎樣 |
+|---|---|---|---|
+| 存檔服務、掃描收件服務 | 負責人的個人 Google 帳號部署（執行身分「我」） | 照教會規則改成用教會帳號建立、部署，照「存檔服務」「掃描的譜排隊處理 → 第一次設定」重新設定，`SAVE_URL`（`index.html`、`app_gui.py`）、`SCAN_URL`（`index.html`）換新網址，桌面版發新版。舊的存檔服務先留著，等大家的桌面版都更新了再刪 | 負責人的帳號停用、或被移出共用雲端硬碟 → 存譜**靜默**停止，掃描的譜送不出去 |
+| 處理掃描譜的電腦、寄信 | 負責人的筆電（工作排程器）、負責人的個人 Gmail | 在接手人的電腦照「掃描的譜排隊處理 → 第一次設定」做，寄信換成接手人或教會的帳號；舊筆電的排程拿掉（`tools\setup_scan_task.ps1 -Remove`） | 舊筆電關機或排程停了 → 譜一直「待處理」（**靜默**） |
+| 「02.詩譜」資料夾、派工記錄試算表 | 教會的共用雲端硬碟 | 把接手人加進共用雲端硬碟 | 看不到存下來的譜和派工記錄 |
+| 網址 jianpu.liming-tjc.org | Cloudflare 的 DNS | 平常不用動，要動時見上面「帳號與部署」 | — |
+| LINE 回覆 | 小幫手（另一個專案）試算表的 Users、Schedule 分頁 | 小幫手的維護人不變就不用動。新使用者 Users 的 B 欄要有人改成本名（見「掃描的譜排隊處理」） | 用本名找不到人，只能用 Email 收 |
+
+### 不能做的事
+
+接手的人改東西之前先看這份。
+
+**會讓大家收不到更新、網址打不開**
+
+- 🚨 這些名字不要改：packId `Staff2Jianpu`、主程式「五線譜加簡譜.exe」、Releases 的下載檔名（`Staff2Jianpu-win-Setup.exe`、`*.nupkg`、`releases.win.json`、`jianpu-Mac.zip`）。改了以後裝好的程式找不到新版、網頁的下載按鈕 404，大家要重裝一次
+- 🚨 不要刪 Releases 裡的 `.nupkg`、`releases.win.json`，Release 也不要標成預先發佈：不會報錯，但 Windows 版**靜默**不再更新
+- 發版：標籤一定是「v數字.數字」，跟 `app_gui.py` 的 `VERSION` 一樣；先推 main，等 main 的打包檢查跑完再推標籤（同時推，Mac 版常排不到主機，見「帳號與部署」）
+- 🚨 不要刪 repo 裡的 `CNAME` 檔；Cloudflare 上 `jianpu` 那筆 DNS 要保持灰色雲。動了 jianpu.liming-tjc.org 會打不開
+- 🚨 `worker.js` 的 Pyodide 不要換成 314 版以後：那幾版沒有內建 PyMuPDF，網頁版整個不能用
+
+**會把測試譜存進教會雲端、亂發訊息**
+
+- 🚨 不要拿正式的存檔服務、掃描收件服務測試：測試譜會存進「02.詩譜」，掃描收件服務還會發 LINE、寄信。測法見「改程式之後怎麼確認」（網頁版擋掉 `script.google.com`、桌面版先設 `STAFF2JIANPU_SAVE_URL`、掃描的譜用假的收件服務）
+- 存檔服務換部署：`index.html`、`app_gui.py` 的 `SAVE_URL` 一起換；桌面版要發新版才換得到
+- 🚨 派工記錄的欄位標題不要改字，小幫手 Schedule 分頁的欄位順序不要改：程式**靜默**寫不進去
+
+**不能放進 git（repo 是公開的）**
+
+- `_test/`（測試譜有著作權）、`*.omr`（Audiveris 的辨識檔，裡面有整頁掃描圖）、`gas/config.js`（雲端資料夾 ID）。`.gitignore` 已經排除，不要拿掉
+- 密碼、金鑰、token 不寫進任何檔案。寄信密碼、收件服務的鑰匙存在處理掃描譜那台電腦的 Windows 認證管理員
+- 🚨 換電腦沒先建 `gas/config.js` 就 `clasp push`：雲端上的設定會被刪掉，存檔服務**靜默**不再存檔
+
+**授權**
+
+- repo 要保持公開：PyMuPDF、Audiveris 都是 AGPL（見最下面「授權」）
+- `build.yml` 把 Audiveris 授權檔一起打包的那段不要拿掉
+
+**改程式**
+
+- 改 `staff2jianpu.py` 要跑回歸測試，全部「相同」才 commit（見「改程式之後怎麼確認」）
+- 改判斷邏輯時，原本讀得出來的譜要走原本的路，新的判斷只當退路；新功能另外做一個按鈕（見「為什麼這樣寫」）
+- `scan2jianpu.py` 借用 `staff2jianpu.py` 的函式，改了那些函式，掃描的譜也會跟著變（見「掃描的譜（試作中）」）
+
 ## 存檔服務（網頁版、桌面版的原檔存一份到雲端） [維護]
 
 網頁版**選了 PDF 就**在背景把原檔存一份到教會共用雲端硬碟的「02.詩譜」資料夾，不管標不標得出來、程式有沒有出錯都存。用途：
@@ -427,7 +487,7 @@ python tests/regress.py
 python tests/compare.py --values _test/原稿/測試-感謝譜.pdf _test/標準結果/測試-感謝譜.pdf
 ```
 
-- 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）
+- 網頁版在本機測：`python -m http.server 8765`，瀏覽器開 http://localhost:8765/ （直接點開 `index.html` 不行，Web Worker 要從網址載入）。🚨 本機的網頁一樣會把選的譜送到存檔服務：選檔之前先在開發人員工具的「網路要求封鎖」（Network request blocking）加 `script.google.com`，不然測試譜會存進教會雲端
 - 改了 `gas-scan/Code.js` 或 `scan_queue.py`：跑 `python tests/scan_queue_test.py`（要有 node，約 1 分鐘），全部「OK」才 commit。它在本機開一個假的收件服務（`tests/gas_mock.js`，試算表、雲端硬碟都在記憶體裡），跑一遍送件、領工作、標譜、存檔、LINE 排程、寄信、卡住重做；鑰匙、寄信、Audiveris 都攔掉，不連 Google、不寄信
 - 改了 `app_gui.py`：🚨 先設環境變數 `STAFF2JIANPU_SAVE_URL=http://127.0.0.1:9/`（送不出去、不報錯），不然選的測試譜會存進教會雲端；設環境變數 `AUDIVERIS` 指到 Audiveris.exe，跑 `python app_gui.py` 開視窗，兩種譜各試一份（掃描的用 `_test/原稿/` 裡的，例如一生約定，約 1 分鐘）；`python app_gui.py --check 報告.txt` 看 Audiveris 找不找得到、連不連得上網。看新版提醒長怎樣：在 Python 裡 `import app_gui`，把 `app_gui.VERSION` 改成比 Releases 最新版舊的版本號，再 `app_gui.main()`。Audiveris、Mac 版要推標籤讓 GitHub 打包
 - 改了 Windows 版的自動更新（`start_velopack()`、`Updater`、`UpdateSplash`）：在本機打包兩個版本，裝舊的、讓它更新成新的（2026-12-07 這樣測過）

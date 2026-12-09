@@ -188,25 +188,26 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 
 ## 移調模式（移調排隊、改錯音頁） [維護]
 
-網頁最上面先選「寫簡譜」（主要功能，預設）或「移調」（試用，2026-12-09 加）。移調給伴奏、幹部用：整份譜（人聲、鋼琴）降半音或降全音、重新排好，**只換調、不標簡譜**；傳回來的訊息附「改錯音」頁的連結，有錯音自己改、在瀏覽器裡直接做新的譜。
+網頁最上面先選「寫簡譜」（主要功能，預設）或「移調」（試用，2026-12-09 加）。移調給伴奏、幹部用：整份譜（人聲、鋼琴）升或降 1～6 個半音、重新排好，**只換調、不標簡譜**；傳回來的訊息附「改錯音」頁的連結，有錯音自己改、在瀏覽器裡直接做新的譜。
 負責人 2026-12-09 決定：主畫面「只做一個按鈕加label說明」，說明寫「附加功能：先移調，再寫簡譜」；使用者只能上傳 PDF；只有降半音、降全音；給「伴奏或幹部」用；改譜頁「我想要一起做」。動機：移調「是給伴奏的人看的」，伴奏用傳統鋼琴，移調鍵不行（2026-12-08）。原本的兩個功能（打譜軟體的 PDF、掃描的譜）完全不動。
 同一天上線後負責人改決定：「不要這樣寫，主要功能暫時還是寫簡譜」「現在看起來很像移調後也會寫簡譜」「暫時先做成寫簡譜模式與移調模式」→ 最上面兩個模式；移調只換調、不標簡譜（負責人選的），桌面版 v1.14 的字跟著改。
+同一天負責人：「怎麼只有降半音、降全音？應該要降N個半音、升N個半音」→ 升、降各 1～6 個半音（升 6 和降 6 是同一個調，只差一個八度）；網頁先選升降、再點數字；名稱一律寫「幾個半音」（這三樣都是負責人選的），桌面版 v1.15 的說明跟著改。
 
-1. 網頁把 PDF 送到**掃描收件服務**（跟掃描的譜同一個 `SCAN_URL`），多帶 `transpose`（-1 降半音、-2 降全音），不帶數字大小、顏色這些寫簡譜的設定。派工記錄「設定」欄寫「移調：降半音」或「移調：降全音」，跟掃描的譜排同一個隊伍、一起算每天的份數
+1. 網頁把 PDF 送到**掃描收件服務**（跟掃描的譜同一個 `SCAN_URL`），多帶 `transpose`（升為正、降為負，-6～6；其他數字當成一般的掃描譜），不帶數字大小、顏色這些寫簡譜的設定。派工記錄「設定」欄寫「移調：降 2 個半音」「移調：升 3 個半音」（2026-12-09 晚上以前送的寫「移調：降半音」「移調：降全音」，照樣讀得懂），跟掃描的譜排同一個隊伍、一起算每天的份數
 2. 筆電排程跑 `scan_queue.py run` 領到這種工作，走 `handle_transpose()`（不走 `scan2jianpu.py`）：
    - `omr_merge.recognize()`：Audiveris 匯出 MusicXML，homr 一頁一頁認（`homr_pages.py`，用 `.venv-homr` 的 Python），照試驗的 `dual.py` 合在一起：Audiveris 當底，行數、小節數對得上的行換成 homr 的音，自動檢查（女聲寫到男聲那行、誤認的三連音、換拍號），兩邊讀得不一樣、長度不對的小節音標紅（只有改錯音頁看得到）
-   - `transpose2jianpu.make(..., jianpu=False)`：整份換調（每段調號各自挑升降最少的寫法、臨時記號照新調號重算）、清掉誤認的記號、Verovio 排版、PyMuPDF 轉 PDF（縮成 A4 寬）。`jianpu=True` 時再從 MusicXML 算出簡譜，寫在人聲（只有一條譜表的聲部）上下方（命令列預設、舊的改錯音連結用；畫數字借用 `staff2jianpu.py` 的函式，不改它）
-3. 傳回收件服務：「原檔名-降半音.pdf」存到「加工回覆區」、開連結；辨識好的原調譜存成「原檔名-原調譜.json」（不開連結），產生一把 64 碼的改譜鑰匙，記在派工記錄的「原調譜」「改譜鑰匙」欄。LINE 一則（下載連結＋改錯音連結），Email 一封（附譜＋改錯音連結）
+   - `transpose2jianpu.make(..., jianpu=False)`：整份換調（每段調號各自挑升降最少的寫法，一樣多取降記號：`target_fifths()`；音名移幾個字母照調號的變化算：調號每多一個升記號，音名往上 4 個字母；臨時記號照新調號重算，移完是重升、重降的換成好讀的同音）、清掉誤認的記號、Verovio 排版、PyMuPDF 轉 PDF（縮成 A4 寬）。`jianpu=True` 時再從 MusicXML 算出簡譜，寫在人聲（只有一條譜表的聲部）上下方（命令列預設、舊的改錯音連結用；畫數字借用 `staff2jianpu.py` 的函式，不改它）
+3. 傳回收件服務：「原檔名-降2個半音.pdf」存到「加工回覆區」、開連結；辨識好的原調譜存成「原檔名-原調譜.json」（不開連結），產生一把 64 碼的改譜鑰匙，記在派工記錄的「原調譜」「改譜鑰匙」欄。LINE 一則（下載連結＋改錯音連結），Email 一封（附譜＋改錯音連結）
 4. 改錯音頁 `edit.html#<改譜鑰匙>`：打開時向收件服務 `GET ?score=<鑰匙>` 拿原調譜和設定（`doGet`，鑰匙對得上才給）。改的內容只記在使用者的瀏覽器（localStorage）。按「做新的譜」：`edit-worker.js` 用 Pyodide 跑同一份 `transpose2jianpu.py` 移調，`edit.html` 用 Verovio（JS 版）排版，再回 Pyodide 轉 PDF，下載或分享。全部在瀏覽器裡，不經過筆電、不存雲端。收件服務回的 `jianpu` 是 `false` 才不寫簡譜：改成兩個模式之前送的移調譜（「設定」寫「先降半音、數字 8 點…」），做新的譜照舊會寫簡譜
 
 | 項目 | 內容 | 沒設定／做錯會怎樣 |
 |---|---|---|
 | homr 🔧 | 筆電上 repo 的 `.venv-homr`（不進 git，約 460 MB）：`py -3.14 -m venv .venv-homr`、`.venv-homr\Scripts\pip install -r requirements-homr.txt`（homr 0.7.1，版本照試驗驗過的鎖定）。第一次認譜時從 homr 的 GitHub 下載模型（約 150 MB，存在 `.venv-homr` 裡；`homr_pages.py` 的 `download_weights`）。也可以用環境變數 `HOMR_PYTHON` 指到別處的 Python | 沒有 → 只用 Audiveris，紀錄檔寫「沒有 homr，只用 Audiveris」，錯音比較多，使用者那邊**靜默**（照樣收到譜） |
 | Verovio 🔧 | 筆電的 `.venv` 要 `pip install verovio==6.4.1`（只有這台電腦要，不放進 `requirements.txt`）。改錯音頁用的 JS 版寫在 `edit.html` 最下面（`CDN`） | 沒裝 → 移調的工作失敗「處理時發生錯誤」。🚨 兩邊版本不一樣 → 筆電做的跟改錯音頁做的排版不一樣，**靜默** |
-| 派工記錄 | 多兩欄「原調譜」「改譜鑰匙」，沒有會補在最後面；「設定」欄裡的「降半音」「降全音」是電腦判斷要不要移調的依據，有沒有「數字 N 點」決定改錯音頁要不要寫簡譜 | 🚨 改了這兩欄標題的字 → 改錯音頁**靜默**找不到譜。🚨 改譜鑰匙等於密碼：拿到網址就看得到原調譜（只有譜，沒有姓名、Email）。派工記錄「知道連結的人可檢視」，裡面的鑰匙也看得到，連結不要外流 |
+| 派工記錄 | 多兩欄「原調譜」「改譜鑰匙」，沒有會補在最後面；「設定」欄裡的「降 N 個半音」「升 N 個半音」（舊的「降半音」「降全音」）是電腦判斷要不要移調、移多少的依據，有沒有「數字 N 點」決定改錯音頁要不要寫簡譜 | 🚨 改了這兩欄標題的字 → 改錯音頁**靜默**找不到譜。🚨 改譜鑰匙等於密碼：拿到網址就看得到原調譜（只有譜，沒有姓名、Email）。派工記錄「知道連結的人可檢視」，裡面的鑰匙也看得到，連結不要外流 |
 | 原調譜檔 | 「加工回覆區」的「原檔名-原調譜.json」：一份譜認成好幾首時，一首一個 MusicXML | 刪掉 → 改錯音頁顯示「譜打不開」，那份譜就不能改了（換好調的譜照樣能下載） |
 | 改錯音頁的網址 | `gas-scan/Code.js` 的 `EDIT_PAGE`（`https://jianpu.liming-tjc.org/edit.html`）；`edit.html` 也有一份 `SCAN_URL`，換部署時跟 `index.html` 一起換 | `edit.html` 的 `SCAN_URL` 沒換 → 改錯音頁打不開譜 |
-| 桌面版的按鈕 | 桌面版 v1.13 起，第一個畫面最下面的「打開網頁」（v1.14 起標題是「移調（試用）」）用瀏覽器打開 `https://jianpu.liming-tjc.org/#transpose`（`app_gui.py` 的 `TRANSPOSE_PAGE`）。桌面版自己不做移調（負責人 2026-12-09 決定先開網頁） | `index.html` 拿掉或改了 `#transpose` → 桌面版的按鈕還是打得開網頁，但停在上次選的模式、不會打開移調，**靜默**；桌面版要發新版才換得到網址 |
+| 桌面版的按鈕 | 桌面版 v1.13 起，第一個畫面最下面的「打開網頁」（v1.14 起標題是「移調（試用）」，v1.15 起說明是「整份譜升降幾個半音」）用瀏覽器打開 `https://jianpu.liming-tjc.org/#transpose`（`app_gui.py` 的 `TRANSPOSE_PAGE`）。桌面版自己不做移調（負責人 2026-12-09 決定先開網頁） | `index.html` 拿掉或改了 `#transpose` → 桌面版的按鈕還是打得開網頁，但停在上次選的模式、不會打開移調，**靜默**；桌面版要發新版才換得到網址 |
 | 時間 | 9 頁的譜大約 4 分鐘（Audiveris 2 分、homr 2 分）；兩個辨識程式各自超過「2 分鐘＋每頁 2.5 分鐘」就停掉（Audiveris 停掉當失敗，homr 停掉就只用 Audiveris） | — |
 | Pyodide | 改錯音頁跟網頁版用同一版（`edit-worker.js`、`worker.js` 的 `PYODIDE`），第一次做新的譜要下載約 25 MB | Pyodide 改版拿掉 PyMuPDF → 做不出新的譜（升級前先試） |
 
@@ -453,6 +454,7 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 | `gas-scan/` | 掃描收件服務（Google Apps Script）。設定在指令碼屬性，沒有 `config.js` |
 | `tools/setup_scan_task.ps1` | 註冊掃描排隊處理的工作排程 |
 | `tests/scan_queue_test.py`、`tests/gas_mock.js` | 掃描排隊處理的測試：本機假的收件服務跑真的 `gas-scan/Code.js` |
+| `tests/transpose_test.py` | 移調的檢查：每個調號 × 升降 1～6 個半音，加上 `_test` 的原調譜，每個音都移對、沒有重升重降 |
 | `transpose2jianpu.py` | 移調模式的換調、排版（`jianpu=True` 時再寫簡譜）：`make()`（筆電，用 pip 的 Verovio）、`score_for_render()`＋`build_pdf()`（改錯音頁在瀏覽器裡用，排版交給 JS 的 Verovio）。最上面不 import verovio，瀏覽器裡才載得進去。命令列：`python transpose2jianpu.py 原調.musicxml --semis -1 -o 輸出.pdf`（加 `--no-jianpu` 只移調，跟網頁的移調一樣） |
 | `omr_merge.py`、`homr_pages.py`、`requirements-homr.txt` | 兩個辨識程式合用：`recognize()` 跑 Audiveris、叫 `.venv-homr` 的 Python 跑 `homr_pages.py`，照試驗的 `dual.py` 合在一起。命令列：`python omr_merge.py 譜.pdf -o 資料夾`。`requirements-homr.txt` 是 `.venv-homr` 的套件版本 |
 | `edit.html`、`edit-worker.js` | 改錯音頁（從 `_test/移調試驗/改譜試作/edit.html` 改來）：用鑰匙向收件服務拿原調譜，點音改，「做新的譜」在瀏覽器裡做（`edit-worker.js` 跑 Pyodide） |
@@ -531,8 +533,9 @@ python tests/compare.py --values _test/原稿/測試-感謝譜.pdf _test/標準�
   - packId 用 `Staff2JianpuTest`，不要用正式的 `Staff2Jianpu`，不然會蓋掉自己電腦上裝的正式版
   - 在 Claude 桌面版的終端機裡裝的，會被 Windows 導到 `AppData\Local\Packages\Claude_…\LocalCache\Local\` 底下（工作區 CLAUDE.md「Claude 桌面版」），要從同一個終端機打開
   - 讀 GitHub 的那一段（`GithubSource`）本機測不到：發 v1.10 之後再發下一版，確認裝了 v1.10 的電腦會自己更新
+- 改了 `transpose2jianpu.py` 的換調（`region_interval`、`plain_spelling`、`transpose_xml`）：跑 `tests/transpose_test.py`，每個調號 × 升降 1～6 個半音都換一次，`_test/移調試驗/MusicXML/Audiveris/` 的原調譜也全部換一次，檢查每個音剛好移對半音數、沒有重升重降（2026-12-09 63 份、91 萬個音都對）
 - 改了 `transpose2jianpu.py`、`omr_merge.py`：跑 `tests/scan_queue_test.py`（裡面有一份移調的工作，辨識攔掉、換調和寫簡譜是真的），再拿一份原調譜跑 `python transpose2jianpu.py <原調.musicxml> --semis -1 -o 輸出.pdf --no-jianpu`（網頁移調的做法；改到寫簡譜的部分再拿掉 `--no-jianpu`、加 `--color` 跑一次），每一頁都看過。改了 `omr_merge.py` 的合併：拿試驗的譜跑 `python omr_merge.py <PDF> -o <資料夾> --homr <.venv-homr 的 python>`，跟 `_test/移調試驗/MusicXML/合用/` 比（2026-12-09 輕聲盼望 1832 個音完全一樣）
-- 改錯音頁在本機測：`http://localhost:8765/edit.html?url=<同網站上的原調 MusicXML>`（例 `?url=_test/移調試驗/校對/輕聲盼望-原調.musicxml`，不連收件服務，當成降半音、不寫簡譜；要看舊連結寫簡譜的樣子，在主控台設 `S.meta.jianpu = undefined` 再按做新的譜）。要測鑰匙那條路：開假的收件服務（下一條），用 `tests/scan_queue_test.py` 的做法送一份移調的工作、回報完成，拿到鑰匙；先打開 `edit.html?x=1`（沒有 `#`，不會去拿譜），把送往 `script.google.com` 的請求改送到假的收件服務，再設 `#鑰匙`、呼叫 `loadScore()`。做出來的 PDF 跟筆電 `transpose2jianpu.py` 做的，每一頁的大小、畫的東西數量應該一樣（2026-12-09 兩份譜都一樣）
+- 改錯音頁在本機測：`http://localhost:8765/edit.html?url=<同網站上的原調 MusicXML>`（例 `?url=_test/移調試驗/校對/輕聲盼望-原調.musicxml`，不連收件服務，當成降 1 個半音、不寫簡譜；要試別的，在主控台設 `S.meta.semis = 3` 再按做新的譜；要看舊連結寫簡譜的樣子，在主控台設 `S.meta.jianpu = undefined` 再按做新的譜）。要測鑰匙那條路：開假的收件服務（下一條），用 `tests/scan_queue_test.py` 的做法送一份移調的工作、回報完成，拿到鑰匙；先打開 `edit.html?x=1`（沒有 `#`，不會去拿譜），把送往 `script.google.com` 的請求改送到假的收件服務，再設 `#鑰匙`、呼叫 `loadScore()`。做出來的 PDF 跟筆電 `transpose2jianpu.py` 做的，每一頁的大小、畫的東西數量應該一樣（2026-12-09 兩份譜都一樣）
 - 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版，本機 `.venv` 也是這版）、2.2（桌面版，`requirements.txt`）。換了其中一邊的版本，或改了讀譜的程式，兩個版本都要跑一次回歸測試：本機另外建一個裝 2.2 的 venv，用它的 python 跑 `tests/regress.py`。只跑一個版本看不出差別（以前就是這樣，兩邊結果從第一版起不一樣都沒發現，見「怎麼讀譜」的踩過的坑）

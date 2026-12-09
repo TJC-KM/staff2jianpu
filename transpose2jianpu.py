@@ -31,7 +31,15 @@ STEP_SEMI = [0, 2, 4, 5, 7, 9, 11]
 RED = ' color="#E00000"'  # 辨識沒把握的音（改譜頁標黃色）；印出來的譜不要紅色
 NOTICE = "電腦辨識原譜後自動移調，可能有少數錯音，有疑問請對照原譜"
 A4_WIDTH = 595.0
-SEMI_NAME = {-1: "降半音", -2: "降全音", 1: "升半音", 2: "升全音"}
+MAX_SEMIS = 6  # 升、降各 1～6 個半音（升 6 跟降 6 是同一個調）
+
+
+def semi_name(semis):
+    """譜上標題的移調名稱：降2個半音、升1個半音（不加空格：改錯音頁的字型空格是全形寬）"""
+    return f"{'升' if semis > 0 else '降'}{abs(semis)}個半音"
+
+
+SEMI_NAME = {n: semi_name(n) for n in range(-MAX_SEMIS, MAX_SEMIS + 1) if n}
 
 
 def to_text(root):
@@ -66,25 +74,18 @@ def target_fifths(fifths, semis):
     return (fifths + 7 * semis + 6) % 12 - 6
 
 
-# 往上移的音程：調號（升記號為正）變多少、音名往上移幾個字母
-IV_FIFTHS = {"m2": -5, "A1": 7, "M2": 2, "d3": -10}
-IV_LETTERS = {"m2": 1, "A1": 0, "M2": 1, "d3": 2}
-IV_CHOICES = {1: ("m2", "A1"), 2: ("M2", "d3")}
 ACC_NAME = {-2: "flat-flat", -1: "flat", 0: "natural", 1: "sharp", 2: "double-sharp"}
 
 
 def region_interval(key, semis):
-    """這一段的調號 key 移 semis 個半音，用哪個音程：移完升降記號最少的（一樣多取降記號）。回傳 (新調號, 音名移幾個字母)"""
+    """這一段的調號 key 移 semis 個半音（-6～6），用哪個音程：移完升降記號最少的（一樣多取降記號）。回傳 (新調號, 音名移幾個字母)"""
     if not semis:
         return key, 0
-    best = None
-    for name in IV_CHOICES[abs(semis)]:
-        sign = 1 if semis > 0 else -1
-        new = key + IV_FIFTHS[name] * sign
-        rank = (abs(new), new > 0)
-        if abs(new) <= 7 and (best is None or rank < best[0]):
-            best = (rank, new, IV_LETTERS[name] * sign)
-    return best[1], best[2]
+    new = target_fifths(key, semis)
+    letters = 4 * (new - key) % 7  # 調號每多一個升記號，音名往上 4 個字母（C→G）
+    if 12 * letters - 7 * semis > 42:  # 取最接近 semis 個半音的那個八度（往下移是負的）
+        letters -= 7
+    return new, letters
 
 
 def key_alters(fifths):
@@ -115,9 +116,9 @@ def notes_by_time(m):
 
 
 def plain_spelling(midi, step, octave, alter, base):
-    """照音程移完是重升、重降，或不在調號裡的 F♭、C♭、E♯、B♯：換成好讀的同音（E𝄫→D、F♭→E），
+    """照音程移完是重升、重降（或更多），或不在調號裡的 F♭、C♭、E♯、B♯：換成好讀的同音（E𝄫→D、F♭→E），
     先挑在調號裡的、再挑不用升降的"""
-    odd = abs(alter) == 2 or ((step, alter) in ((3, -1), (0, -1), (2, 1), (6, 1)) and base[step] != alter)
+    odd = abs(alter) >= 2 or ((step, alter) in ((3, -1), (0, -1), (2, 1), (6, 1)) and base[step] != alter)
     if not odd:
         return step, octave, alter
     best = None
@@ -804,7 +805,8 @@ def make(xmls, semis, title, **kw):
 def main():
     ap = argparse.ArgumentParser(description="原調的 MusicXML → 移調、寫好簡譜的 PDF")
     ap.add_argument("xml", nargs="+")
-    ap.add_argument("--semis", type=int, default=-1, help="移幾個半音（降為負），預設 -1")
+    ap.add_argument("--semis", type=int, default=-1, choices=[n for n in range(-MAX_SEMIS, MAX_SEMIS + 1) if n],
+                    help="移幾個半音（降為負，-6～6），預設 -1")
     ap.add_argument("-o", "--out", required=True)
     ap.add_argument("--title")
     ap.add_argument("--size", type=float, default=8.0)

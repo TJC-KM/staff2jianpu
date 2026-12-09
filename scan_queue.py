@@ -47,7 +47,8 @@ NOTICE_CLEAN = "這是電腦辨識掃描譜標的，可能有錯，請對照五�
 NO_CHART = "第一頁左上角沒有空位，這次沒有加上升降記號對照圖。"
 CHART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solfege-chart.png")
 FOOTER = f"——\n這封信是「五線譜加簡譜」自動寄出的：{SITE}"
-SEMI_NAME = {-1: "降半音", -2: "降全音"}
+# 移調模式：升為正、降為負，各 1～6 個半音（跟 transpose2jianpu.py、收件服務一樣）
+SEMI_NAME = {n: f"{'升' if n > 0 else '降'} {abs(n)} 個半音" for n in range(-6, 7) if n}
 NOTICE_TRANSPOSE = "這是電腦辨識原譜後自動移調的譜，可能有少數錯音，請對照原譜確認。"
 
 log = logging.getLogger("scan_queue")
@@ -328,7 +329,7 @@ def handle_transpose(job, exe):
     if reply.get("editUrl"):
         body += f"\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n{reply['editUrl']}\n"
     body += f"\n{NOTICE_TRANSPOSE}\n\n{FOOTER}\n"
-    name = result_base(job["name"]) + "-" + SEMI_NAME[semis] + ".pdf"
+    name = result_base(job["name"]) + "-" + SEMI_NAME[semis].replace(" ", "") + ".pdf"
     record_mail(job, [try_mail(job, f"五線譜加簡譜：〈{job['name']}〉換好調了（{SEMI_NAME[semis]}）", body, attach, name)])
 
 

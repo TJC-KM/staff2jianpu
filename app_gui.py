@@ -34,7 +34,7 @@ except ImportError:
     velopack = None
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.14"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION = "v1.15"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
 VERSION_DATE = "2026 年 12 月 9 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 # 寫數字或英文字、藍色或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
@@ -750,7 +750,7 @@ class App:
         left = tk.Frame(extra, bg=BG)
         left.pack(side="left", fill="x", expand=True)
         tk.Label(left, text="移調（試用）", font=f["bold"], bg=BG, fg=TEXT).pack(anchor="w")
-        self.extra_hint = tk.Label(left, text="給伴奏、幹部：整份譜降半音或降全音", font=f["small"],
+        self.extra_hint = tk.Label(left, text="給伴奏、幹部：整份譜升降幾個半音", font=f["small"],
                                    bg=BG, fg=MUTED, justify="left", anchor="w")
         self.extra_hint.pack(anchor="w", fill="x")
         left.bind("<Configure>", self.wrap_extra)

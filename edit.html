@@ -130,7 +130,11 @@ const RED = "#E00000";
 const SCALES = [30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100];
 // 換好調的譜傳回來時，鑰匙對得上才給原調譜（gas-scan/Code.js 的 doGet）。換部署時這裡跟 index.html 的 SCAN_URL 一起換
 const SCAN_URL = "https://script.google.com/macros/s/AKfycby6L5z00Wxpoz4iq8D0HCfY3Tb_uN04rGlTFm2NQhXgLSS0_q0dOEmcjB6mDpPNGFpZ/exec";
-const SEMI_NAME = { "-1": "降半音", "-2": "降全音" };
+/** 檔名裡的移調：降2個半音、升1個半音（跟收件服務、維護的電腦一樣） */
+function semiFile(semis) {
+  if (!semis) return "移調";
+  return (semis > 0 ? "升" : "降") + Math.abs(semis) + "個半音";
+}
 const S = { tk: null, doc: null, docs: [], cur: 0, meta: null, sel: null, undo: [], nextId: 0, info: null, width: 0, ctx: null, beam: null,
   scale: Number(localStorage.getItem("edit.scale")) || 50 };
 const $ = id => document.getElementById(id);
@@ -498,8 +502,8 @@ function withJianpu() {
 }
 
 function showMade(r) {
-  let name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}.pdf`;
-  if (withJianpu()) name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}-簡譜.pdf`;
+  let name = `${S.meta.title}-${semiFile(S.meta.semis)}.pdf`;
+  if (withJianpu()) name = `${S.meta.title}-${semiFile(S.meta.semis)}-簡譜.pdf`;
   if (made) URL.revokeObjectURL(made.url);
   const file = new File([r.bytes], name, { type: "application/pdf" });
   made = { file, url: URL.createObjectURL(file) };

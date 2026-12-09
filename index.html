@@ -137,6 +137,9 @@
   .mode small { display: block; color: var(--muted); font-size: 15px; font-weight: normal; }
   .semis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .semis .way { justify-content: center; }
+  .semis.nums { grid-template-columns: repeat(3, 1fr); }
+  #tr-amount { margin: 10px 0 0; font-size: 18px; }
+  #tr-amount small { display: block; color: var(--muted); font-size: 15px; }
   #tr-no-way { color: var(--muted); margin: 0; }
   #scan-state, #tr-state { min-height: 1.6em; margin: 14px 0 0; white-space: pre-line; }
   #tr-state.ok { color: var(--green); font-weight: bold; }
@@ -308,16 +311,27 @@
 
   <!-- 移調模式：送到掃描的收件服務排隊（多帶 transpose），跟掃描的譜共用每天的份數。只移調，不寫簡譜 -->
   <section class="scan" id="transpose-box" aria-label="移調" hidden>
-    <p class="scan-intro">整份譜（人聲、鋼琴）降半音或降全音：電腦辨識原譜後換調、重新排好，用 LINE 小幫手或 Email 傳給您。只換調，不標簡譜。</p>
+    <p class="scan-intro">整份譜（人聲、鋼琴）升或降 1～6 個半音：電腦辨識原譜後換調、重新排好，用 LINE 小幫手或 Email 傳給您。只換調，不標簡譜。</p>
     <p class="tip">⚠️ 電腦辨識可能有少數錯音。收到的訊息裡有「自己改」的連結，有錯音可以點進去改，改好直接下載新的譜。</p>
 
-    <p class="step">① 要降多少？</p>
-    <div class="semis ways" role="radiogroup" aria-label="要降多少">
-      <label class="way"><input type="radio" name="tr-semis" value="-1" checked><span class="text">降半音</span></label>
-      <label class="way"><input type="radio" name="tr-semis" value="-2"><span class="text">降全音</span></label>
+    <p class="step">① 要降還是升？</p>
+    <div class="semis ways" role="radiogroup" aria-label="要降還是升">
+      <label class="way"><input type="radio" name="tr-dir" value="-1" checked><span class="text">降</span></label>
+      <label class="way"><input type="radio" name="tr-dir" value="1"><span class="text">升</span></label>
     </div>
 
-    <p class="step">② 好了要怎麼傳給您？</p>
+    <p class="step">② 移幾個半音？</p>
+    <div class="semis nums ways" role="radiogroup" aria-label="移幾個半音">
+      <label class="way"><input type="radio" name="tr-n" value="1" checked><span class="text">1</span></label>
+      <label class="way"><input type="radio" name="tr-n" value="2"><span class="text">2</span></label>
+      <label class="way"><input type="radio" name="tr-n" value="3"><span class="text">3</span></label>
+      <label class="way"><input type="radio" name="tr-n" value="4"><span class="text">4</span></label>
+      <label class="way"><input type="radio" name="tr-n" value="5"><span class="text">5</span></label>
+      <label class="way"><input type="radio" name="tr-n" value="6"><span class="text">6</span></label>
+    </div>
+    <p id="tr-amount"></p>
+
+    <p class="step">③ 好了要怎麼傳給您？</p>
     <div class="ways" role="radiogroup" aria-label="好了要怎麼傳給您">
       <label class="way"><input type="radio" name="tr-way" value="LINE">
         <svg class="svg-icon line-color" aria-hidden="true"><use href="#i-line"/></svg>
@@ -337,8 +351,8 @@
     </div>
     <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。平日佳。</p>
 
-    <p class="step">③ 填收件資料</p>
-    <p id="tr-no-way">請先在 ② 選好要怎麼收。</p>
+    <p class="step">④ 填收件資料</p>
+    <p id="tr-no-way">請先在 ③ 選好要怎麼收。</p>
     <div id="tr-line-box" hidden>
       <label class="field">名字（含姓氏）
         <input id="tr-line" autocomplete="name" placeholder="例如：王小明">
@@ -351,7 +365,7 @@
       </label>
     </div>
 
-    <p class="step">④ 選譜的 PDF 檔送出</p>
+    <p class="step">⑤ 選譜的 PDF 檔送出</p>
     <p class="hint">打譜軟體匯出的、掃描或拍照的 PDF 都可以。</p>
     <label class="big-btn" id="tr-pick" role="button" aria-disabled="false">
       選擇譜的 PDF 檔送出
@@ -372,10 +386,11 @@
     </div>
     <p class="hint">檔案約 170 MB。Windows 版是安裝檔，裝好後有新版時會自己更新。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
     <!-- 發新版時跟 app_gui.py 的 VERSION、VERSION_DATE 一起改：這一行寫新版改了什麼，下面的清單最上面加一行 -->
-    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 9 日</strong>的版本（v1.14）：第一個畫面最下面改成「移調（試用）」，跟網頁一樣：移調只換調、不標簡譜，按「打開網頁」到網頁上送出（給伴奏、幹部）。Windows 版裝了 v1.10 以後的，開程式會自動更新；視窗最下面寫的比 v1.10 舊，請下載安裝檔裝一次；Mac 版請重新下載。</p>
+    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 9 日</strong>的版本（v1.15）：第一個畫面最下面「移調（試用）」的說明改成「整份譜升降幾個半音」，跟網頁一樣：移調可以升或降 1～6 個半音，只換調、不標簡譜，按「打開網頁」到網頁上送出（給伴奏、幹部）。Windows 版裝了 v1.10 以後的，開程式會自動更新；視窗最下面寫的比 v1.10 舊，請下載安裝檔裝一次；Mac 版請重新下載。</p>
     <details id="dl-notes">
       <summary>每一版改了什麼？</summary>
       <ul class="versions">
+        <li>v1.15（12 月 9 日）：「移調（試用）」的說明改成「整份譜升降幾個半音」（網頁的移調可以升或降 1～6 個半音）</li>
         <li>v1.14（12 月 9 日）：第一個畫面最下面的「附加功能：先移調，再寫簡譜」改成「移調（試用）」，跟網頁一樣：移調只換調、不標簡譜</li>
         <li>v1.13（12 月 9 日）：第一個畫面最下面多了「附加功能：先移調，再寫簡譜」：按「打開網頁」打開這個網頁的附加功能，整份譜降半音或降全音、人聲標簡譜，在網頁上送出（桌面版自己不做移調）</li>
         <li>v1.12（12 月 7 日）：選「彩色」時，二部、三部每部各一條（都是高音譜號）的譜以前全部同一個顏色，改成由上到下紅、藍、綠、褐；選的譜跟網頁版一樣，會存一份到教會雲端，給維護的人改進程式</li>
@@ -958,7 +973,7 @@
     }
   });
 
-  // 移調模式：送到同一個收件服務（多帶 transpose：-1 降半音、-2 降全音），
+  // 移調模式：送到同一個收件服務（多帶 transpose：升為正、降為負，-6～6），
   // 維護的電腦用兩個辨識程式認、移調、重新排版（transpose2jianpu.py，不寫簡譜）。跟寫簡譜的程式分開
   let trBusy = false;
   try {
@@ -975,18 +990,27 @@
     return checked.value;
   }
   function trSemis() {
-    return Number(document.querySelector('input[name="tr-semis"]:checked').value);
+    const dir = Number(document.querySelector('input[name="tr-dir"]:checked').value);
+    const n = Number(document.querySelector('input[name="tr-n"]:checked').value);
+    return dir * n;
+  }
+  function semiName(semis) {
+    return (semis > 0 ? "升 " : "降 ") + Math.abs(semis) + " 個半音";
   }
   function showTrFields() {
     const way = trWay();
     document.querySelectorAll("#transpose-box .way").forEach((el) => {
       el.classList.toggle("on", el.querySelector("input").checked);
     });
+    $("tr-amount").textContent = "要做的：" + semiName(trSemis());
+    const small = document.createElement("small");
+    small.textContent = "一個全音是 2 個半音。";
+    $("tr-amount").appendChild(small);
     $("tr-no-way").hidden = way !== "";
     $("tr-line-box").hidden = !(way === "LINE" || way === "both");
     $("tr-email-box").hidden = !(way === "Email" || way === "both");
   }
-  document.querySelectorAll('input[name="tr-way"], input[name="tr-semis"]').forEach((el) => {
+  document.querySelectorAll('input[name="tr-way"], input[name="tr-dir"], input[name="tr-n"]').forEach((el) => {
     el.addEventListener("change", showTrFields);
   });
   showTrFields();
@@ -1003,7 +1027,7 @@
     $("tr-state").className = cls || "";
   }
   function trDoneText(name, r, lineName, email) {
-    let text = "已經收到〈" + name + "〉（" + (trSemis() === -2 ? "降全音" : "降半音") + "）";
+    let text = "已經收到〈" + name + "〉（" + semiName(trSemis()) + "）";
     if (r.ahead > 0) text += "，前面還有 " + r.ahead + " 份";
     const ways = [];
     if (r.ways.indexOf("LINE") >= 0) ways.push("用 LINE 小幫手傳給「" + lineName + "」（大約 2 小時內）");
@@ -1015,7 +1039,7 @@
   function showTransposeDone(name, r, lineName, email) {
     const d = $("tr-done");
     if (typeof d.showModal !== "function") { alert(trDoneText(name, r, lineName, email)); return; }
-    let file = "〈" + name + "〉" + (trSemis() === -2 ? "降全音" : "降半音");
+    let file = "〈" + name + "〉" + semiName(trSemis());
     if (r.ahead > 0) file += "，前面還有 " + r.ahead + " 份";
     $("tr-done-file").textContent = file;
     $("tr-done-warn").textContent = r.note ? "⚠️ " + r.note : "";

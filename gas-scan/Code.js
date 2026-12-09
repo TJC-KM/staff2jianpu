@@ -29,7 +29,7 @@ const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五�
 const NOTICE_CLEAN = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。';
 const NO_CHART = '第一頁左上角沒有空位，這次沒有加上升降記號對照圖。';
 const NOTICE_TRANSPOSE = '這是電腦辨識原譜後自動移調的譜，可能有少數錯音，請對照原譜確認。';
-const SEMI_NAME = { '-1': '降半音', '-2': '降全音' };
+const MAX_SEMIS = 6; // 移調模式：升、降各 1～6 個半音
 const EDIT_PAGE = 'https://jianpu.liming-tjc.org/edit.html';
 
 function doGet(e) {
@@ -116,8 +116,9 @@ function submit(body) {
   const chart = body.chart === true;
   const letters = body.letters === true; // 寫英文字 d r m（預設寫數字）
   const color = body.color === true; // 每一部不同顏色（預設都用藍色）
-  let semis = 0; // 移調模式：降半音 -1、降全音 -2（只移調，不寫簡譜）
-  if ([-1, -2].indexOf(Number(body.transpose)) >= 0) semis = Number(body.transpose);
+  let semis = 0; // 移調模式：升為正、降為負，-6～6（只移調，不寫簡譜）
+  const t = Number(body.transpose);
+  if (Number.isInteger(t) && t !== 0 && Math.abs(t) <= MAX_SEMIS) semis = t;
 
   let lineId = '';
   let note = '';
@@ -290,7 +291,7 @@ function jobDone(body) {
  */
 function transposeDone(sheet, col, found, body, title, base, semis) {
   const r = found.values;
-  const url = saveResult(body.data, base + '-' + SEMI_NAME[String(semis)] + '.pdf');
+  const url = saveResult(body.data, base + '-' + semiName(semis).replace(/ /g, '') + '.pdf');
   const values = {
     '狀態': '完成',
     '處理完成時間': new Date(),
@@ -307,7 +308,7 @@ function transposeDone(sheet, col, found, body, title, base, semis) {
   }
   const lineId = String(r[col['LINE 編號'] - 1]).trim();
   if (lineId) {
-    let text = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經換好調了（' + SEMI_NAME[String(semis)] + '）';
+    let text = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經換好調了（' + semiName(semis) + '）';
     text += '，請點連結下載：\n' + url;
     if (key) text += '\n\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n' + editUrl(key);
     values['LINE 回覆'] = queueLine(lineId, text + '\n\n' + NOTICE_TRANSPOSE);
@@ -553,8 +554,15 @@ function findRow(sheet, col, no) {
   throw new Error('找不到編號 ' + no);
 }
 
+/**
+ * 移調的名稱：降 2 個半音、升 1 個半音
+ */
+function semiName(semis) {
+  return (semis > 0 ? '升 ' : '降 ') + Math.abs(semis) + ' 個半音';
+}
+
 function settingText(size, blank, chart, letters, color, semis) {
-  if (semis) return '移調：' + SEMI_NAME[String(semis)];
+  if (semis) return '移調：' + semiName(semis);
   let text = '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
   if (chart) text += '、附對照圖';
   if (letters) text += '、寫英文字';
@@ -568,7 +576,9 @@ function parseSetting(text) {
   let size = 8;
   if (m) size = Number(m[1]);
   let semis = 0;
-  if (s.indexOf('降全音') >= 0) semis = -2;
+  const n = s.match(/([升降]) (\d+) 個半音/);
+  if (n) semis = (n[1] === '升' ? 1 : -1) * Number(n[2]);
+  else if (s.indexOf('降全音') >= 0) semis = -2; // 2026-12-09 以前送的寫「降半音」「降全音」
   else if (s.indexOf('降半音') >= 0) semis = -1;
   return {
     size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0,

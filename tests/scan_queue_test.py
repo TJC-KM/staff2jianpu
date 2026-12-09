@@ -299,15 +299,15 @@ try:
 
     omr_merge.recognize = fake_recognize
     sent.clear()
-    r = submit(good, lineName="mary chen", email="t@example.com", transpose=-1, color=True)
-    check(r["ok"] and r["ways"] == ["Email", "LINE"], f"送件（降半音）：{r}")
+    r = submit(good, lineName="mary chen", email="t@example.com", transpose=3, color=True)
+    check(r["ok"] and r["ways"] == ["Email", "LINE"], f"送件（升 3 個半音）：{r}")
     r = submit(vector, email="u@example.com", transpose=-2)
-    check(r["ok"], f"送件（降全音，認不出來的譜）：{r}")
-    r = submit(calm, email="v@example.com", transpose=-5)
-    check(r["ok"], f"送件（不認得的移調，當成一般掃描）：{r}")
+    check(r["ok"], f"送件（降 2 個半音，認不出來的譜）：{r}")
+    r = submit(calm, email="v@example.com", transpose=7)
+    check(r["ok"], f"送件（超過 6 個半音，當成一般掃描）：{r}")
     s = state()
     rows = [dict(zip(head, row)) for row in s["job"][1:]]
-    check(rows[-3]["設定"] == "移調：降半音" and rows[-2]["設定"] == "移調：降全音"
+    check(rows[-3]["設定"] == "移調：升 3 個半音" and rows[-2]["設定"] == "移調：降 2 個半音"
           and rows[-1]["設定"] == "數字 8 點、轉調前後留白", f"設定欄記下移調：{[x['設定'] for x in rows[-3:]]}")
     scan_queue.cmd_run(A())
     check(len(seen) == 2, f"只有移調的兩份走兩個程式合用的辨識（實際 {len(seen)} 份）")
@@ -316,16 +316,16 @@ try:
     t, bad, plain = rows[-3], rows[-2], rows[-1]
     print(f"    #{t['編號']} {t['狀態']} 摘要：{t['結果摘要']}")
     edit_key = str(t["改譜鑰匙"])
-    check(t["狀態"] == "完成" and t["結果摘要"] == "降半音；7 頁", "移調的譜完成，摘要寫降半音、頁數（沒有數字個數）")
+    check(t["狀態"] == "完成" and t["結果摘要"] == "升 3 個半音；7 頁", "移調的譜完成，摘要寫升 3 個半音、頁數（沒有數字個數）")
     check(len(edit_key) == 64 and all(c in "0123456789abcdef" for c in edit_key) and t["原調譜"], "有原調譜和 64 碼的改譜鑰匙")
     check(t["列印用的譜"] == "", "移調的譜只有一份（沒有列印用的另一份）")
-    outs = [f for f in s["files"].values() if f["name"] == "傳救恩到遙遠之地-降半音.pdf"]
+    outs = [f for f in s["files"].values() if f["name"] == "傳救恩到遙遠之地-升3個半音.pdf"]
     check(len(outs) == 1 and outs[0]["sharing"] == "ANYONE_WITH_LINK/VIEW", "換好調的譜存好、開了連結")
     raw = [f for f in s["files"].values() if f["name"].endswith("-原調譜.json")]
     check(len(raw) == 1 and not raw[0].get("sharing"), "原調譜存好、沒有開連結")
     line = s["schedule"][-1][3]
     print("    LINE → " + line.replace("\n", " | "))
-    check("換好調了（降半音）" in line and "edit.html#" + edit_key in line and "可能有少數錯音" in line
+    check("換好調了（升 3 個半音）" in line and "edit.html#" + edit_key in line and "可能有少數錯音" in line
           and "簡譜" not in line.replace("五線譜加簡譜", ""), "LINE 有換好調的譜和改譜連結，沒提簡譜")
     check(bad["狀態"] == "失敗" and "沒辦法自動移調：" in sent[1].get_body(("plain",)).get_content(),
           f"認不出來的譜：失敗、寄信說沒辦法移調（{bad['狀態']}）")
@@ -333,15 +333,27 @@ try:
     m = sent[0]
     body = m.get_body(("plain",)).get_content()
     print("    ---- 移調的信 ----\n" + "\n".join("    " + x for x in body.splitlines()))
-    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-降半音.pdf"], "信的附件檔名")
-    check("換好調了（降半音）" in m["Subject"] and "edit.html#" + edit_key in body
+    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-升3個半音.pdf"], "信的附件檔名")
+    check("換好調了（升 3 個半音）" in m["Subject"] and "edit.html#" + edit_key in body
           and "簡譜" not in body.replace("五線譜加簡譜", ""), "信的主旨、改譜連結，沒提簡譜")
     chars, colors = mark_style(m)
     check(not chars, f"送件帶了彩色也不寫簡譜：譜上沒有簡譜數字（{sorted(chars)}）")
 
+    print("設定欄的移調（新舊寫法）")
+    js = ("const vm = require('vm'); const c = {}; vm.createContext(c);"
+          "vm.runInContext(require('fs').readFileSync(process.argv[1], 'utf8'), c);"
+          "console.log(JSON.stringify(process.argv.slice(2).map((t) => vm.runInContext('parseSetting(' + JSON.stringify(t) + ')', c))));")
+    texts = ["移調：降半音", "移調：降全音", "先降半音、數字 8 點、轉調前後留白", "移調：升 6 個半音", "移調：降 4 個半音",
+             "數字 8 點、轉調前後留白、附對照圖"]
+    out = subprocess.run(["node", "-e", js, os.path.join(repo, "gas-scan", "Code.js")] + texts,
+                         capture_output=True, text=True, encoding="utf-8").stdout
+    got = [(x["semis"], x["jianpu"]) for x in json.loads(out)]
+    check(got == [(-1, False), (-2, False), (-1, True), (6, False), (-4, False), (0, True)],
+          f"舊的「降半音」「降全音」、新的「升 6 個半音」都讀得對：{got}")
+
     print("改譜頁拿原調譜")
     r = get(score=edit_key)
-    check(r["ok"] and r["xmls"] == [original_xml] and r["semis"] == -1 and r["title"] == "傳救恩到遙遠之地"
+    check(r["ok"] and r["xmls"] == [original_xml] and r["semis"] == 3 and r["title"] == "傳救恩到遙遠之地"
           and r["jianpu"] is False, f"鑰匙對：拿到原調譜和設定（{ {k: v for k, v in r.items() if k != 'xmls'} }）")
     r = get(score="0" * 64)
     check(not r["ok"] and "找不到" in r["error"], f"鑰匙不對：找不到（{r}）")

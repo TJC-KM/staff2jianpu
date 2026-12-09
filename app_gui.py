@@ -34,8 +34,8 @@ except ImportError:
     velopack = None
 
 APP_TITLE = "五線譜加簡譜"
-VERSION = "v1.12"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
-VERSION_DATE = "2026 年 12 月 7 日"
+VERSION = "v1.13"  # 發新版時跟標籤（git tag）、VERSION_DATE、網頁 index.html 的「最新版」一起改
+VERSION_DATE = "2026 年 12 月 9 日"
 SIZES = [("小", 7.0), ("中", 8.0), ("大", 9.0)]  # 數字大小（點）；網頁版 index.html 也有一份，要一起改
 # 寫數字或英文字、藍色或彩色（選第二個 = 1）；網頁版 index.html 也有一份，要一起改
 WRITE_AS = [("數字 1 2 3", 0), ("英文字 d r m", 1)]
@@ -45,6 +45,8 @@ WEB = "jianpu.liming-tjc.org"
 # 檢查新版：問 GitHub 的 Releases 最新發佈的是哪一版（預先發佈的不算），比這一版新就提醒、請他到網頁下載
 RELEASE_API = "https://api.github.com/repos/TJC-KM/staff2jianpu/releases/latest"
 DOWNLOAD_PAGE = f"https://{WEB}/#desktop"
+# 附加功能「先移調，再寫簡譜」：桌面版不自己移調，按鈕打開網頁的附加功能，在網頁上送出（負責人 2026-12-09 決定）
+TRANSPOSE_PAGE = f"https://{WEB}/#transpose"
 # Windows 安裝版的自動更新（Velopack）：到 GitHub 的 Releases 讀 releases.win.json 找新版（build.yml 放上去的）
 GITHUB_REPO = "https://github.com/TJC-KM/staff2jianpu"
 UPDATE_SOURCE_ENV = "STAFF2JIANPU_UPDATE_SOURCE"  # 測試用：改從這個資料夾找新版（MAINTENANCE.md「改程式之後怎麼確認」）
@@ -55,7 +57,7 @@ SAVE_MAX_BYTES = 20 * 1024 * 1024  # 存檔服務只收 20 MB 以下
 SAVE_URL_ENV = "STAFF2JIANPU_SAVE_URL"  # 測試用：改送到這個網址（本機的假服務），不要把測試譜存進教會雲端
 CHECK_WAIT_SECONDS = 10  # 開程式時檢查新版最多等幾秒；超過就先打開程式，在背景繼續檢查、下載
 AUTO_UPDATE_SECONDS = 5  # 找到新版後倒數幾秒，沒人按就自動更新
-MAIN_SIZE = (660, 690)  # 主視窗的寬、高
+MAIN_SIZE = (660, 725)  # 主視窗的寬、高
 
 # 顏色跟網頁版 index.html 一致
 BG = "#fafafa"
@@ -668,7 +670,7 @@ class App:
         self.busy = False
         root.title(f"{APP_TITLE} {VERSION}")
         root.geometry(f"{MAIN_SIZE[0]}x{MAIN_SIZE[1]}")
-        root.minsize(540, 655)  # 再小，最下面的字會被切掉
+        root.minsize(540, 715)  # 再小，最下面的字會被切掉
         root.configure(bg=BG)
         self.fonts = make_fonts()
         f = self.fonts
@@ -740,6 +742,24 @@ class App:
                  self.choose_scan, f, badge="試用").pack(fill="x", pady=(8, 0))
         tk.Label(page, text="不確定是哪一種？先選第一個試試，是掃描的譜會提醒您。", font=f["small"],
                  bg=BG, fg=MUTED).pack(anchor="w", pady=(6, 0))
+
+        # 附加功能：只放一個按鈕加說明（跟網頁版一樣），按了打開網頁
+        extra = tk.Frame(page, bg=BG)
+        extra.pack(fill="x", pady=(8, 0))
+        FlatButton(extra, "打開網頁 ›", self.open_transpose, f["body"], primary=False).pack(side="right", padx=(10, 0))
+        left = tk.Frame(extra, bg=BG)
+        left.pack(side="left", fill="x", expand=True)
+        tk.Label(left, text="附加功能：先移調，再寫簡譜", font=f["bold"], bg=BG, fg=TEXT).pack(anchor="w")
+        self.extra_hint = tk.Label(left, text="給伴奏、幹部：整份譜降半音或降全音", font=f["small"],
+                                   bg=BG, fg=MUTED, justify="left", anchor="w")
+        self.extra_hint.pack(anchor="w", fill="x")
+        left.bind("<Configure>", self.wrap_extra)
+
+    def wrap_extra(self, event):
+        self.extra_hint.configure(wraplength=max(event.width - 4, 120))
+
+    def open_transpose(self):
+        webbrowser.open(TRANSPOSE_PAGE)
 
     def small_choice(self, box, title, choices, variable):
         """一排小字的單選（寫數字或英文字、藍色或彩色）"""

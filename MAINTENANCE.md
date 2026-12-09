@@ -205,6 +205,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 | 派工記錄 | 多兩欄「原調譜」「改譜鑰匙」，沒有會補在最後面；「設定」欄開頭的「先降半音、」「先降全音、」是電腦判斷要不要移調的依據 | 🚨 改了這兩欄標題的字 → 改錯音頁**靜默**找不到譜。🚨 改譜鑰匙等於密碼：拿到網址就看得到原調譜（只有譜，沒有姓名、Email）。派工記錄「知道連結的人可檢視」，裡面的鑰匙也看得到，連結不要外流 |
 | 原調譜檔 | 「加工回覆區」的「原檔名-原調譜.json」：一份譜認成好幾首時，一首一個 MusicXML | 刪掉 → 改錯音頁顯示「譜打不開」，那份譜就不能改了（換好調的譜照樣能下載） |
 | 改錯音頁的網址 | `gas-scan/Code.js` 的 `EDIT_PAGE`（`https://jianpu.liming-tjc.org/edit.html`）；`edit.html` 也有一份 `SCAN_URL`，換部署時跟 `index.html` 一起換 | `edit.html` 的 `SCAN_URL` 沒換 → 改錯音頁打不開譜 |
+| 桌面版的按鈕 | 桌面版 v1.13 起，第一個畫面最下面「附加功能：先移調，再寫簡譜」的「打開網頁」用瀏覽器打開 `https://jianpu.liming-tjc.org/#transpose`（`app_gui.py` 的 `TRANSPOSE_PAGE`）。桌面版自己不做移調（負責人 2026-12-09 決定先開網頁） | `index.html` 拿掉或改了 `#transpose` → 桌面版的按鈕還是打得開網頁，但停在最上面、不會打開附加功能，**靜默**；桌面版要發新版才換得到網址 |
 | 時間 | 9 頁的譜大約 4 分鐘（Audiveris 2 分、homr 2 分）；兩個辨識程式各自超過「2 分鐘＋每頁 2.5 分鐘」就停掉（Audiveris 停掉當失敗，homr 停掉就只用 Audiveris） | — |
 | Pyodide | 改錯音頁跟網頁版用同一版（`edit-worker.js`、`worker.js` 的 `PYODIDE`），第一次做新的譜要下載約 25 MB | Pyodide 改版拿掉 PyMuPDF → 做不出新的譜（升級前先試） |
 

@@ -200,7 +200,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 
 | 項目 | 內容 | 沒設定／做錯會怎樣 |
 |---|---|---|
-| homr 🔧 | 筆電上 repo 的 `.venv-homr`（不進 git，約 460 MB）：`py -3.14 -m venv .venv-homr`、`.venv-homr\Scripts\pip install -r requirements-homr.txt`（homr 0.7.1，版本照試驗驗過的鎖定）。也可以用環境變數 `HOMR_PYTHON` 指到別處的 Python | 沒有 → 只用 Audiveris，紀錄檔寫「沒有 homr，只用 Audiveris」，錯音比較多，使用者那邊**靜默**（照樣收到譜） |
+| homr 🔧 | 筆電上 repo 的 `.venv-homr`（不進 git，約 460 MB）：`py -3.14 -m venv .venv-homr`、`.venv-homr\Scripts\pip install -r requirements-homr.txt`（homr 0.7.1，版本照試驗驗過的鎖定）。第一次認譜時從 homr 的 GitHub 下載模型（約 150 MB，存在 `.venv-homr` 裡；`homr_pages.py` 的 `download_weights`）。也可以用環境變數 `HOMR_PYTHON` 指到別處的 Python | 沒有 → 只用 Audiveris，紀錄檔寫「沒有 homr，只用 Audiveris」，錯音比較多，使用者那邊**靜默**（照樣收到譜） |
 | Verovio 🔧 | 筆電的 `.venv` 要 `pip install verovio==6.4.1`（只有這台電腦要，不放進 `requirements.txt`）。改錯音頁用的 JS 版寫在 `edit.html` 最下面（`CDN`） | 沒裝 → 移調的工作失敗「處理時發生錯誤」。🚨 兩邊版本不一樣 → 筆電做的跟改錯音頁做的排版不一樣，**靜默** |
 | 派工記錄 | 多兩欄「原調譜」「改譜鑰匙」，沒有會補在最後面；「設定」欄開頭的「先降半音、」「先降全音、」是電腦判斷要不要移調的依據 | 🚨 改了這兩欄標題的字 → 改錯音頁**靜默**找不到譜。🚨 改譜鑰匙等於密碼：拿到網址就看得到原調譜（只有譜，沒有姓名、Email）。派工記錄「知道連結的人可檢視」，裡面的鑰匙也看得到，連結不要外流 |
 | 原調譜檔 | 「加工回覆區」的「原檔名-原調譜.json」：一份譜認成好幾首時，一首一個 MusicXML | 刪掉 → 改錯音頁顯示「譜打不開」，那份譜就不能改了（換好調的譜照樣能下載） |

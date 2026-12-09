@@ -1,8 +1,8 @@
 /**
  * 五線譜加簡譜：掃描的譜收件服務（Apps Script 網頁應用程式，跟 gas/ 的存檔服務是兩個專案）
  *
- * 網頁（index.html「掃描的譜」、附加功能「先移調，再寫簡譜」）把 PDF 送進來排隊，記在派工記錄試算表；
- * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜（或移好調、標好簡譜）再傳回來。
+ * 網頁（index.html 寫簡譜模式的「掃描的譜」、移調模式）把 PDF 送進來排隊，記在派工記錄試算表；
+ * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜（移調模式是移好調）再傳回來。
  * 移調的譜另外存一份辨識好的原調譜（不公開），改譜頁（edit.html#鑰匙）用 doGet 帶鑰匙來拿。
  * 標好的譜（橘框標記、列印用兩份）存到「02.詩譜/加工回覆區」；要用 LINE 回覆的，寫到小幫手的發送排程（Schedule），由小幫手發出。
  *
@@ -28,7 +28,7 @@ const TIME_COLUMNS = ['收件時間', '開始處理', '處理完成時間'];
 const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。';
 const NOTICE_CLEAN = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。';
 const NO_CHART = '第一頁左上角沒有空位，這次沒有加上升降記號對照圖。';
-const NOTICE_TRANSPOSE = '這是電腦辨識原譜後自動移調、標的簡譜，可能有少數錯音，請對照原譜確認。';
+const NOTICE_TRANSPOSE = '這是電腦辨識原譜後自動移調的譜，可能有少數錯音，請對照原譜確認。';
 const SEMI_NAME = { '-1': '降半音', '-2': '降全音' };
 const EDIT_PAGE = 'https://jianpu.liming-tjc.org/edit.html';
 
@@ -60,6 +60,7 @@ function score(key) {
       ok: true,
       title: String(r[col['原檔名'] - 1]).replace(/\.pdf$/i, ''),
       semis: setting.semis,
+      jianpu: setting.jianpu,
       size: setting.size,
       blank: setting.blank,
       chart: setting.chart,
@@ -115,7 +116,7 @@ function submit(body) {
   const chart = body.chart === true;
   const letters = body.letters === true; // 寫英文字 d r m（預設寫數字）
   const color = body.color === true; // 每一部不同顏色（預設都用藍色）
-  let semis = 0; // 附加功能：先移調（降半音 -1、降全音 -2），再寫簡譜
+  let semis = 0; // 移調模式：降半音 -1、降全音 -2（只移調，不寫簡譜）
   if ([-1, -2].indexOf(Number(body.transpose)) >= 0) semis = Number(body.transpose);
 
   let lineId = '';
@@ -285,11 +286,11 @@ function jobDone(body) {
 }
 
 /**
- * 移調的譜傳回來：存換好調、標好簡譜的譜，另存原調譜（不公開）、產生改譜鑰匙；要 LINE 回覆的排進小幫手
+ * 移調的譜傳回來：存換好調的譜，另存原調譜（不公開）、產生改譜鑰匙；要 LINE 回覆的排進小幫手
  */
 function transposeDone(sheet, col, found, body, title, base, semis) {
   const r = found.values;
-  const url = saveResult(body.data, base + '-' + SEMI_NAME[String(semis)] + '-簡譜.pdf');
+  const url = saveResult(body.data, base + '-' + SEMI_NAME[String(semis)] + '.pdf');
   const values = {
     '狀態': '完成',
     '處理完成時間': new Date(),
@@ -306,11 +307,9 @@ function transposeDone(sheet, col, found, body, title, base, semis) {
   }
   const lineId = String(r[col['LINE 編號'] - 1]).trim();
   if (lineId) {
-    let text = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經換好調（' + SEMI_NAME[String(semis)] + '）';
-    text += Number(body.numbers) > 0 ? '、標好簡譜了' : '了（這份譜沒有人聲的行，沒有標簡譜）';
+    let text = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經換好調了（' + SEMI_NAME[String(semis)] + '）';
     text += '，請點連結下載：\n' + url;
     if (key) text += '\n\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n' + editUrl(key);
-    if (body.chart === false) text += '\n\n' + NO_CHART;
     values['LINE 回覆'] = queueLine(lineId, text + '\n\n' + NOTICE_TRANSPOSE);
   }
   setCells(sheet, found.row, col, values);
@@ -337,7 +336,7 @@ function jobFailed(body) {
     const lineId = String(r[col['LINE 編號'] - 1]).trim();
     const sent = String(r[col['LINE 回覆'] - 1]).trim();
     if (lineId && !sent) {
-      const what = parseSetting(r[col['設定'] - 1]).semis ? '移調、標簡譜' : '標簡譜';
+      const what = parseSetting(r[col['設定'] - 1]).semis ? '移調' : '標簡譜';
       const text = '平安！很抱歉，您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉沒辦法自動' + what + '：' +
         reason + '。\n原檔已經留給維護的同工看看。';
       values['LINE 回覆'] = queueLine(lineId, text);
@@ -555,8 +554,8 @@ function findRow(sheet, col, no) {
 }
 
 function settingText(size, blank, chart, letters, color, semis) {
-  let text = semis ? '先' + SEMI_NAME[String(semis)] + '、' : '';
-  text += '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
+  if (semis) return '移調：' + SEMI_NAME[String(semis)];
+  let text = '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
   if (chart) text += '、附對照圖';
   if (letters) text += '、寫英文字';
   if (color) text += '、彩色';
@@ -569,11 +568,13 @@ function parseSetting(text) {
   let size = 8;
   if (m) size = Number(m[1]);
   let semis = 0;
-  if (s.indexOf('先降全音') >= 0) semis = -2;
-  else if (s.indexOf('先降半音') >= 0) semis = -1;
+  if (s.indexOf('降全音') >= 0) semis = -2;
+  else if (s.indexOf('降半音') >= 0) semis = -1;
   return {
     size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0,
     letters: s.indexOf('英文字') >= 0, color: s.indexOf('彩色') >= 0, semis: semis,
+    // 移調模式不寫簡譜；改成兩種模式之前送的移調譜（設定寫「先降半音、數字 8 點…」）有寫
+    jianpu: !semis || m !== null,
   };
 }
 

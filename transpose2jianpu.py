@@ -1,4 +1,5 @@
-"""先移調，再寫簡譜（網頁「附加功能」）：辨識好的原調 MusicXML → 移調 → Verovio 重新排版 → 人聲寫上簡譜 → PDF。
+"""移調（網頁的「移調」模式）：辨識好的原調 MusicXML → 移調 → Verovio 重新排版 → PDF。
+網頁的移調模式只移調（jianpu=False）；jianpu=True 時人聲再寫上簡譜（命令列預設，保留給之後用）。
 
 兩個地方用同一份程式：
 - 維護的電腦（scan_queue.py 排程）：用 Python 的 Verovio 排版
@@ -9,7 +10,7 @@
 位置看 Verovio 的 SVG（每個音的 id 跟 MusicXML 一樣），畫的方法跟 staff2jianpu 一樣（draw_row）。
 
 命令列（測試用，要有 verovio）：
-  python transpose2jianpu.py 原調.musicxml --semis -1 -o 降半音.pdf
+  python transpose2jianpu.py 原調.musicxml --semis -1 -o 降半音.pdf [--no-jianpu]
 """
 import argparse
 import json
@@ -763,8 +764,10 @@ def svg_page(svg):
     return out
 
 
-def build_pdf(pieces, title, size=8.0, letters=False, colored=False, blank_key_change=True, chart=None, log=print):
-    """pieces：[(score_for_render() 的結果, 每頁 SVG)]（一份譜辨識出好幾首時一首一個）→ PDF 的 bytes 和摘要"""
+def build_pdf(pieces, title, size=8.0, letters=False, colored=False, blank_key_change=True, chart=None, log=print,
+              jianpu=True):
+    """pieces：[(score_for_render() 的結果, 每頁 SVG)]（一份譜辨識出好幾首時一首一個）→ PDF 的 bytes 和摘要。
+    jianpu=False：只移調、重新排好，人聲不寫簡譜（網頁的「移調」模式；數字大小、顏色、對照圖這些設定用不到）"""
     doc = fitz.open()
     total = 0
     changes = []
@@ -772,22 +775,23 @@ def build_pdf(pieces, title, size=8.0, letters=False, colored=False, blank_key_c
         first = len(doc)
         for svg in svgs:
             doc.insert_pdf(svg_page(svg))
-        got, ch = write_jianpu(doc, first, svgs, xml, size, letters, colored, blank_key_change, log)
-        total += got
-        changes += ch
+        if jianpu:
+            got, ch = write_jianpu(doc, first, svgs, xml, size, letters, colored, blank_key_change, log)
+            total += got
+            changes += ch
     if not len(doc):
         return None, dict(numbers=0, pages=0, key_changes=[], chart=None)
     label(doc, title)
-    chart_added = s2j.add_chart(doc[0], chart, log) if chart else None
+    chart_added = s2j.add_chart(doc[0], chart, log) if chart and jianpu else None
     data = doc.tobytes(garbage=3, deflate=True)
-    log(f"完成：{len(doc)} 頁、{total} 個數字")
+    log(f"完成：{len(doc)} 頁、{total} 個數字" if jianpu else f"完成：{len(doc)} 頁")
     return data, dict(numbers=total, pages=len(doc), chart=chart_added,
                       key_changes=[dict(at=a, from_key=s2j.KEY_NAMES.get(k0, k0), to_key=s2j.KEY_NAMES.get(k1, k1))
                                    for a, k0, k1 in changes])
 
 
 def make(xmls, semis, title, **kw):
-    """原調的 MusicXML（一首一個）→ 移 semis 個半音、寫好簡譜的 PDF bytes 和摘要（要有 Python 的 Verovio）"""
+    """原調的 MusicXML（一首一個）→ 移 semis 個半音、重新排好（jianpu=True 時人聲再寫簡譜）的 PDF bytes 和摘要（要有 Python 的 Verovio）"""
     pieces = []
     for xml in xmls:
         prepared = score_for_render(xml, semis)
@@ -808,11 +812,12 @@ def main():
     ap.add_argument("--color", action="store_true")
     ap.add_argument("--chart")
     ap.add_argument("--keep-key-change", action="store_true")
+    ap.add_argument("--no-jianpu", action="store_true", help="只移調，人聲不寫簡譜")
     a = ap.parse_args()
     xmls = [read_mxl(p) for p in a.xml]
     title = a.title or re.sub(r"(-原調)?\.(musicxml|mxl|xml)$", "", os.path.basename(a.xml[0]))
     data, summary = make(xmls, a.semis, title, size=a.size, letters=a.letters, colored=a.color,
-                         blank_key_change=not a.keep_key_change, chart=a.chart)
+                         blank_key_change=not a.keep_key_change, chart=a.chart, jianpu=not a.no_jianpu)
     if data is None:
         print("畫不出來")
         return 1

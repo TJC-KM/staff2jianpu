@@ -1,6 +1,6 @@
 """掃描的譜排隊處理的測試：假的收件服務（gas_mock.js 跑真的 gas-scan/Code.js）＋ scan_queue.py。
 鑰匙（keyring）、寄信（smtplib）、Audiveris 都攔掉，不會連到 Google、不會寄信；Audiveris 改讀 _test/辨識檔/ 裡現成的 .omr。
-附加功能「先移調，再寫簡譜」的辨識（Audiveris＋homr）也攔掉，改讀 _test/移調試驗/校對/ 裡現成的原調 MusicXML（要裝 verovio）。
+移調模式的辨識（Audiveris＋homr）也攔掉，改讀 _test/移調試驗/校對/ 裡現成的原調 MusicXML（要裝 verovio）。
 要有 node。用法：python tests/scan_queue_test.py（約 1 分鐘）"""
 import base64
 import email
@@ -283,7 +283,7 @@ try:
     check("沒有加上升降記號對照圖" in first_line and "沒有加上升降記號對照圖" in first_mail, "LINE 第 1 則和第 1 封信都說沒有加上對照圖")
     check(len(chart_rects(sent[0])[0]) == 0, "沒有硬放對照圖")
 
-    print("附加功能：先移調，再寫簡譜")
+    print("移調模式（只移調，不寫簡譜）")
     import omr_merge
     original = os.path.join(repo, "_test", "移調試驗", "校對", "輕聲盼望-原調.musicxml")
     with open(original, encoding="utf-8") as f:
@@ -307,7 +307,7 @@ try:
     check(r["ok"], f"送件（不認得的移調，當成一般掃描）：{r}")
     s = state()
     rows = [dict(zip(head, row)) for row in s["job"][1:]]
-    check(rows[-3]["設定"] == "先降半音、數字 8 點、轉調前後留白、彩色" and rows[-2]["設定"].startswith("先降全音、")
+    check(rows[-3]["設定"] == "移調：降半音" and rows[-2]["設定"] == "移調：降全音"
           and rows[-1]["設定"] == "數字 8 點、轉調前後留白", f"設定欄記下移調：{[x['設定'] for x in rows[-3:]]}")
     scan_queue.cmd_run(A())
     check(len(seen) == 2, f"只有移調的兩份走兩個程式合用的辨識（實際 {len(seen)} 份）")
@@ -316,31 +316,33 @@ try:
     t, bad, plain = rows[-3], rows[-2], rows[-1]
     print(f"    #{t['編號']} {t['狀態']} 摘要：{t['結果摘要']}")
     edit_key = str(t["改譜鑰匙"])
-    check(t["狀態"] == "完成" and "降半音" in t["結果摘要"] and "606 個數字" in t["結果摘要"], "移調的譜完成，摘要有降半音、數字個數")
+    check(t["狀態"] == "完成" and t["結果摘要"] == "降半音；7 頁", "移調的譜完成，摘要寫降半音、頁數（沒有數字個數）")
     check(len(edit_key) == 64 and all(c in "0123456789abcdef" for c in edit_key) and t["原調譜"], "有原調譜和 64 碼的改譜鑰匙")
     check(t["列印用的譜"] == "", "移調的譜只有一份（沒有列印用的另一份）")
-    outs = [f for f in s["files"].values() if f["name"] == "傳救恩到遙遠之地-降半音-簡譜.pdf"]
+    outs = [f for f in s["files"].values() if f["name"] == "傳救恩到遙遠之地-降半音.pdf"]
     check(len(outs) == 1 and outs[0]["sharing"] == "ANYONE_WITH_LINK/VIEW", "換好調的譜存好、開了連結")
     raw = [f for f in s["files"].values() if f["name"].endswith("-原調譜.json")]
     check(len(raw) == 1 and not raw[0].get("sharing"), "原調譜存好、沒有開連結")
     line = s["schedule"][-1][3]
     print("    LINE → " + line.replace("\n", " | "))
-    check("降半音" in line and "edit.html#" + edit_key in line and "可能有少數錯音" in line, "LINE 有換好調的譜和改譜連結")
-    check(bad["狀態"] == "失敗" and "沒辦法自動移調、標簡譜" in sent[1].get_body(("plain",)).get_content(),
+    check("換好調了（降半音）" in line and "edit.html#" + edit_key in line and "可能有少數錯音" in line
+          and "簡譜" not in line.replace("五線譜加簡譜", ""), "LINE 有換好調的譜和改譜連結，沒提簡譜")
+    check(bad["狀態"] == "失敗" and "沒辦法自動移調：" in sent[1].get_body(("plain",)).get_content(),
           f"認不出來的譜：失敗、寄信說沒辦法移調（{bad['狀態']}）")
     check(plain["狀態"] == "完成" and plain["列印用的譜"] and not plain["改譜鑰匙"], "不認得的移調當一般掃描處理")
     m = sent[0]
     body = m.get_body(("plain",)).get_content()
     print("    ---- 移調的信 ----\n" + "\n".join("    " + x for x in body.splitlines()))
-    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-降半音-簡譜.pdf"], "信的附件檔名")
-    check("換好調了（降半音）" in m["Subject"] and "edit.html#" + edit_key in body, "信的主旨、改譜連結")
+    check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-降半音.pdf"], "信的附件檔名")
+    check("換好調了（降半音）" in m["Subject"] and "edit.html#" + edit_key in body
+          and "簡譜" not in body.replace("五線譜加簡譜", ""), "信的主旨、改譜連結，沒提簡譜")
     chars, colors = mark_style(m)
-    check(chars & set("1234567") and len(colors) > 1, f"選了彩色：簡譜數字有好幾種顏色（{colors}）")
+    check(not chars, f"送件帶了彩色也不寫簡譜：譜上沒有簡譜數字（{sorted(chars)}）")
 
     print("改譜頁拿原調譜")
     r = get(score=edit_key)
     check(r["ok"] and r["xmls"] == [original_xml] and r["semis"] == -1 and r["title"] == "傳救恩到遙遠之地"
-          and r["color"] is True and r["size"] == 8, f"鑰匙對：拿到原調譜和設定（{ {k: v for k, v in r.items() if k != 'xmls'} }）")
+          and r["jianpu"] is False, f"鑰匙對：拿到原調譜和設定（{ {k: v for k, v in r.items() if k != 'xmls'} }）")
     r = get(score="0" * 64)
     check(not r["ok"] and "找不到" in r["error"], f"鑰匙不對：找不到（{r}）")
     r = get(score="abc")

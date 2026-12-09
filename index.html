@@ -125,12 +125,16 @@
     font: inherit; font-size: 20px; border: 1px solid #bbb; border-radius: 10px;
   }
   .hint { color: var(--muted); font-size: 15px; margin: 8px 0 14px; }
-  /* 附加功能：先移調，再寫簡譜（一個按鈕加說明，按了才打開） */
-  .extra { margin: 0 0 20px; padding: 12px 14px; border: 1px dashed #b9c6dd; border-radius: 14px; }
-  .extra-label { font-weight: bold; margin: 0 0 2px; }
-  .extra-hint { color: var(--muted); font-size: 16px; margin: 0 0 10px; }
-  #to-transpose { font-size: 20px; padding: 12px; }
-  #to-transpose.on { background: #eef4ff; }
+  /* 最上面先選模式：寫簡譜（主要功能，預設）或移調 */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 22px; }
+  .mode {
+    display: flex; align-items: center; gap: 10px; padding: 12px; cursor: pointer;
+    background: var(--card); border: 2px solid var(--line); border-radius: 14px;
+  }
+  .mode.on { border-color: var(--blue); background: #eef4ff; }
+  .mode input { width: 24px; height: 24px; flex: none; margin: 0; }
+  .mode .text { flex: 1; font-size: 21px; font-weight: bold; line-height: 1.4; }
+  .mode small { display: block; color: var(--muted); font-size: 15px; font-weight: normal; }
   .semis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .semis .way { justify-content: center; }
   #tr-no-way { color: var(--muted); margin: 0; }
@@ -166,6 +170,17 @@
   <p class="lead">在人聲五線譜的上下方標出簡譜數字。</p>
 
   <p class="tip" id="line-tip" hidden>在 LINE 裡打開的話，可能沒辦法下載結果。請點右上角「⋯」→「用預設瀏覽器開啟」。</p>
+  <!-- 先選模式：寫簡譜（主要功能，預設）、移調（給伴奏、幹部，試用）。兩個模式的程式分開 -->
+  <div class="modes" role="radiogroup" aria-label="要做什麼">
+    <label class="mode"><input type="radio" name="mode" value="jianpu" checked>
+      <span class="text">寫簡譜<small>標出簡譜數字</small></span>
+    </label>
+    <label class="mode"><input type="radio" name="mode" value="transpose">
+      <span class="text">移調 <span class="badge">試用</span><small>給伴奏、幹部</small></span>
+    </label>
+  </div>
+
+  <div id="jianpu-box">
   <!-- 電腦版提示：電腦上連到最下面的下載，手機、平板請他用電腦打開 -->
   <p class="tip blue" id="pc-tip">💻 另有電腦版：掃描的譜 <strong>10 分鐘內</strong>就標好。<a href="#desktop" id="pc-tip-pc" hidden>到最下面下載</a><span id="pc-tip-phone">請用電腦打開 <span class="nowrap">jianpu.liming-tjc.org</span> 下載。</span></p>
 
@@ -182,13 +197,6 @@
     </label>
   </div>
   <p class="kind-hint">不確定是哪一種？先選第一個試試，是掃描的譜會提醒您。</p>
-
-  <!-- 附加功能：只放一個按鈕加說明（負責人決定），按了才打開下面的 transpose-box；程式跟上面兩個功能分開 -->
-  <div class="extra">
-    <p class="extra-label">附加功能：先移調，再寫簡譜</p>
-    <p class="extra-hint">給伴奏、幹部用：整份譜（人聲、鋼琴）降半音或降全音、重新排好，人聲再標上簡譜。</p>
-    <button class="big-btn plain" id="to-transpose" type="button">先移調，再寫簡譜</button>
-  </div>
 
   <!-- 設定放在選檔按鈕上面：選了檔案就馬上開始標，要先設定好 -->
   <div class="options" id="settings" hidden>
@@ -296,10 +304,11 @@
     <div id="scan-state"></div>
     <p class="hint">送出的譜、名字和 Email 會存在教會的雲端硬碟，只用來把標好的譜傳給您。</p>
   </section>
+  </div>
 
-  <!-- 附加功能：先移調，再寫簡譜。送到掃描的收件服務排隊（多帶 transpose），跟掃描的譜共用每天的份數 -->
-  <section class="scan" id="transpose-box" aria-label="先移調，再寫簡譜" hidden>
-    <p class="scan-intro">電腦辨識原譜後，整份譜（人聲、鋼琴）換調、重新排好，人聲再標上簡譜，用 LINE 小幫手或 Email 傳給您。</p>
+  <!-- 移調模式：送到掃描的收件服務排隊（多帶 transpose），跟掃描的譜共用每天的份數。只移調，不寫簡譜 -->
+  <section class="scan" id="transpose-box" aria-label="移調" hidden>
+    <p class="scan-intro">整份譜（人聲、鋼琴）降半音或降全音：電腦辨識原譜後換調、重新排好，用 LINE 小幫手或 Email 傳給您。只換調，不標簡譜。</p>
     <p class="tip">⚠️ 電腦辨識可能有少數錯音。收到的訊息裡有「自己改」的連結，有錯音可以點進去改，改好直接下載新的譜。</p>
 
     <p class="step">① 要降多少？</p>
@@ -343,7 +352,7 @@
     </div>
 
     <p class="step">④ 選譜的 PDF 檔送出</p>
-    <p class="hint">打譜軟體匯出的、掃描或拍照的 PDF 都可以。數字大小、數字或英文字、顏色、轉調留白、升降記號對照圖，照上面的設定。</p>
+    <p class="hint">打譜軟體匯出的、掃描或拍照的 PDF 都可以。</p>
     <label class="big-btn" id="tr-pick" role="button" aria-disabled="false">
       選擇譜的 PDF 檔送出
       <input type="file" id="tr-file" accept="application/pdf,.pdf" hidden>
@@ -363,10 +372,11 @@
     </div>
     <p class="hint">檔案約 170 MB。Windows 版是安裝檔，裝好後有新版時會自己更新。Mac 要 Apple 晶片（M1 以後）的，舊的 Intel Mac 請用這個網頁。</p>
     <!-- 發新版時跟 app_gui.py 的 VERSION、VERSION_DATE 一起改：這一行寫新版改了什麼，下面的清單最上面加一行 -->
-    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 9 日</strong>的版本（v1.13）：第一個畫面最下面多了「附加功能：先移調，再寫簡譜」，按「打開網頁」到網頁上送出（給伴奏、幹部）。Windows 版裝了 v1.10 以後的，開程式會自動更新；視窗最下面寫的比 v1.10 舊，請下載安裝檔裝一次；Mac 版請重新下載。</p>
+    <p class="tip blue" id="dl-version">🗓 最新版是 <strong>2026 年 12 月 9 日</strong>的版本（v1.14）：第一個畫面最下面改成「移調（試用）」，跟網頁一樣：移調只換調、不標簡譜，按「打開網頁」到網頁上送出（給伴奏、幹部）。Windows 版裝了 v1.10 以後的，開程式會自動更新；視窗最下面寫的比 v1.10 舊，請下載安裝檔裝一次；Mac 版請重新下載。</p>
     <details id="dl-notes">
       <summary>每一版改了什麼？</summary>
       <ul class="versions">
+        <li>v1.14（12 月 9 日）：第一個畫面最下面的「附加功能：先移調，再寫簡譜」改成「移調（試用）」，跟網頁一樣：移調只換調、不標簡譜</li>
         <li>v1.13（12 月 9 日）：第一個畫面最下面多了「附加功能：先移調，再寫簡譜」：按「打開網頁」打開這個網頁的附加功能，整份譜降半音或降全音、人聲標簡譜，在網頁上送出（桌面版自己不做移調）</li>
         <li>v1.12（12 月 7 日）：選「彩色」時，二部、三部每部各一條（都是高音譜號）的譜以前全部同一個顏色，改成由上到下紅、藍、綠、褐；選的譜跟網頁版一樣，會存一份到教會雲端，給維護的人改進程式</li>
         <li>v1.11（12 月 7 日）：<strong>修正標錯</strong>：打譜軟體匯出的譜，兩行譜靠得很近時，鋼琴很高、很低的音被標成人聲的數字（例如男聲休息的小節多了數字）</li>
@@ -429,7 +439,7 @@
   </div>
   <p class="tip" id="tr-done-warn" hidden></p>
   <ul class="done-rows" id="tr-done-rows"></ul>
-  <p class="done-note">會收到一份換好調、標好簡譜的譜，和「自己改」的連結。沒收到請洽冠勉。</p>
+  <p class="done-note">會收到一份換好調的譜，和「自己改」的連結。沒收到請洽冠勉。</p>
   <button class="big-btn" id="tr-done-ok">知道了</button>
 </dialog>
 
@@ -501,48 +511,67 @@
     }
   }
 
-  // 先選譜的種類（score：打譜軟體的 PDF、scan：掃描或拍照的 PDF），下面只顯示那一個功能。
-  // 附加功能「先移調，再寫簡譜」是另一個按鈕（transpose），按了兩個單選都取消。
-  // 選過的記在這支手機上；網址後面加 #scan、#transpose 直接打開那一個
-  let transposeOn = false;
+  // 最上面先選模式：寫簡譜（jianpu，主要功能，預設）或移調（transpose）。
+  // 寫簡譜再選譜的種類（score：打譜軟體的 PDF、scan：掃描或拍照的 PDF），下面只顯示那一個功能。
+  // 選過的記在這支手機上；網址後面加 #scan 直接打開掃描的譜，加 #transpose 直接打開移調（桌面版的按鈕連到這裡）
+  function modeNow() {
+    return document.querySelector('input[name="mode"]:checked').value;
+  }
   function kindNow() {
-    if (transposeOn) return "transpose";
     const checked = document.querySelector('input[name="kind"]:checked');
     if (!checked) return "";
     return checked.value;
   }
   function showKind() {
+    const mode = modeNow();
     const kind = kindNow();
-    document.querySelectorAll(".kind").forEach((el) => {
+    document.querySelectorAll(".mode, .kind").forEach((el) => {
       el.classList.toggle("on", el.querySelector("input").checked);
     });
+    $("jianpu-box").hidden = mode !== "jianpu";
+    $("transpose-box").hidden = mode !== "transpose";
     $("settings").hidden = kind === "";
     $("score-box").hidden = kind !== "score";
     $("scan-box").hidden = kind !== "scan";
-    $("transpose-box").hidden = kind !== "transpose";
-    $("to-transpose").classList.toggle("on", kind === "transpose");
+  }
+  function chooseMode(mode) {
+    const radio = document.querySelector('input[name="mode"][value="' + mode + '"]');
+    if (!radio) return;
+    radio.checked = true;
+    showKind();
+    try { localStorage.setItem("mode", mode); } catch (err) { /* 不能記就每次選 */ }
   }
   function chooseKind(kind) {
-    if (kind === "transpose") {
-      transposeOn = true;
-      document.querySelectorAll('input[name="kind"]').forEach((el) => { el.checked = false; });
-    } else {
-      const radio = document.querySelector('input[name="kind"][value="' + kind + '"]');
-      if (!radio) return;
-      transposeOn = false;
-      radio.checked = true;
-    }
-    showKind();
+    const radio = document.querySelector('input[name="kind"][value="' + kind + '"]');
+    if (!radio) return;
+    radio.checked = true;
+    chooseMode("jianpu");
     try { localStorage.setItem("kind", kind); } catch (err) { /* 不能記就每次選 */ }
   }
+  document.querySelectorAll('input[name="mode"]').forEach((el) => {
+    el.addEventListener("change", () => chooseMode(el.value));
+  });
   document.querySelectorAll('input[name="kind"]').forEach((el) => {
     el.addEventListener("change", () => chooseKind(el.value));
   });
+  let firstMode = "";
   let firstKind = "";
-  try { firstKind = localStorage.getItem("kind") || ""; } catch (err) { /* 不能用 localStorage */ }
-  if (location.hash === "#scan") firstKind = "scan";
-  if (location.hash === "#transpose") firstKind = "transpose";
+  try {
+    firstMode = localStorage.getItem("mode") || "";
+    firstKind = localStorage.getItem("kind") || "";
+  } catch (err) { /* 不能用 localStorage */ }
+  if (firstKind === "transpose") { // 以前移調也記在 kind；之後選過模式的照新的
+    if (!firstMode) firstMode = "transpose";
+    firstKind = "";
+  }
+  if (location.hash === "#scan") {
+    firstMode = "jianpu";
+    firstKind = "scan";
+  }
+  if (location.hash === "#transpose") firstMode = "transpose";
   if (firstKind) chooseKind(firstKind);
+  if (firstMode) chooseMode(firstMode);
+  showKind();
 
   // 讀到的是掃描的譜：請他改用「掃描或拍照的 PDF」。
   // 比對 staff2jianpu.py problem_message() 的字，那邊改了這裡要一起改（照片、Word 檔不算，那些要另外轉成 PDF）
@@ -554,10 +583,6 @@
     $("scan-box").scrollIntoView({ behavior: "smooth", block: "start" });
   }
   $("to-scan").addEventListener("click", goScan);
-  $("to-transpose").addEventListener("click", () => {
-    chooseKind("transpose");
-    $("transpose-box").scrollIntoView({ behavior: "smooth", block: "start" });
-  });
 
   function setState(text, cls) {
     $("state").textContent = text;
@@ -933,8 +958,8 @@
     }
   });
 
-  // 附加功能：先移調，再寫簡譜。送到同一個收件服務（多帶 transpose：-1 降半音、-2 降全音），
-  // 維護的電腦用兩個辨識程式認、移調、重新排版、寫簡譜（transpose2jianpu.py）。跟上面兩個功能的程式分開
+  // 移調模式：送到同一個收件服務（多帶 transpose：-1 降半音、-2 降全音），
+  // 維護的電腦用兩個辨識程式認、移調、重新排版（transpose2jianpu.py，不寫簡譜）。跟寫簡譜的程式分開
   let trBusy = false;
   try {
     $("tr-line").value = localStorage.getItem("scan-line") || "";
@@ -1042,11 +1067,9 @@
     setTrState("傳送中：" + f.name + "（檔案大的話要等一下）");
     try {
       const data = await fileBase64(f);
-      const size = Number(document.querySelector('input[name="size"]:checked').value);
       const res = await fetch(SCAN_URL, {
         method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
-        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked, chart: $("chart").checked,
-                               letters: checkedOn("letters"), color: checkedOn("color"), transpose: trSemis() }),
+        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, transpose: trSemis() }),
       });
       const r = await res.json();
       if (r.ok) {

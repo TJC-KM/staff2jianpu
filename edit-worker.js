@@ -1,5 +1,5 @@
 // 改譜頁（edit.html）「做新的譜」的背景工作：在瀏覽器裡跑 Python（Pyodide），
-// 用跟維護的電腦同一份 transpose2jianpu.py 移調、把排好的譜（SVG）轉成 PDF、寫簡譜。
+// 用跟維護的電腦同一份 transpose2jianpu.py 移調、把排好的譜（SVG）轉成 PDF（舊的移調譜再寫簡譜）。
 // 排版（Verovio）在 edit.html 裡做，這裡只做 Python 的部分。全部在瀏覽器裡，不經過維護的電腦。
 
 // 跟 worker.js 用同一版 Pyodide（0.29 系列內建 PyMuPDF）
@@ -52,7 +52,7 @@ json.dumps([T.score_for_render(x, js_semis) for x in json.loads(js_xmls)])
 `));
 }
 
-// build：排好的每頁 SVG → 寫好簡譜的 PDF
+// build：排好的每頁 SVG → PDF（jianpu 是 true 才寫簡譜）
 async function build(py, msg) {
   let chartPath = "";
   if (msg.chart) {
@@ -70,13 +70,14 @@ async function build(py, msg) {
   py.globals.set("opt_chart", chartPath);
   py.globals.set("opt_letters", !!msg.letters);
   py.globals.set("opt_color", !!msg.color);
+  py.globals.set("opt_jianpu", msg.jianpu !== false);
   py.globals.set("js_log", (text) => post({ type: "log", text }));
   const summary = JSON.parse(py.runPython(`
 import json, transpose2jianpu as T
 pieces = [(p["xml"], p["svgs"]) for p in json.loads(js_pieces)]
 title = f"{js_title}（{T.SEMI_NAME[js_semis]}）" if js_semis in T.SEMI_NAME else js_title
 data, summary = T.build_pdf(pieces, title, size=opt_size, letters=opt_letters, colored=opt_color,
-                            blank_key_change=opt_blank, chart=opt_chart or None, log=js_log)
+                            blank_key_change=opt_blank, chart=opt_chart or None, log=js_log, jianpu=opt_jianpu)
 if data:
     open("/out.pdf", "wb").write(data)
 json.dumps(summary, ensure_ascii=False)

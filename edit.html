@@ -76,7 +76,7 @@
       <li><span class="chip" style="background:rgba(229,57,53,.17)">粉紅色底</span>：這一行的拍子加起來不對，一定有錯。
           <span class="chip" style="background:rgba(255,193,7,.30)">黃色底</span>：電腦沒把握，請特別對一下。
           按上面「下一個要看的」會一個一個跳過去。</li>
-      <li>改好按上面的「<b>做新的譜</b>」，電腦會重新換調、標上簡譜，做好就能下載或分享。改到一半關掉也沒關係，下次從同一個連結打開會問您要不要接著改。</li>
+      <li>改好按上面的「<b>做新的譜</b>」，電腦會重新換調、排好，做好就能下載或分享。改到一半關掉也沒關係，下次從同一個連結打開會問您要不要接著改。</li>
     </ol>
     <p>看的是<b>原本的調</b>，跟原譜一樣，方便對照；做新的譜時才換成您選的調。建議用平板或電腦。</p>
   </div>
@@ -148,7 +148,7 @@ async function loadScore() {
   if (test && new URL(test, location.href).origin === location.origin) {
     const t = await (await fetch(test)).text();
     openScore([t], { key: "test", title: decodeURIComponent(test.split("/").pop()).replace(/(-原調)?\.(musicxml|xml)$/i, ""),
-      semis: -1, size: 8, blank: true, chart: false, letters: false, color: false });
+      semis: -1, jianpu: false, size: 8, blank: true, chart: false, letters: false, color: false });
     return;
   }
   const key = location.hash.slice(1);
@@ -475,10 +475,11 @@ $("make").onclick = async () => {
       if (svgs.length) pieces.push({ xml, svgs });
     }
     if (!pieces.length) { alert("換調之後排不出譜，請洽負責的同工。"); return; }
-    busy("寫簡譜中……");
     const m = S.meta;
-    const r = await work({ cmd: "build", pieces, title: m.title, semis: m.semis, size: m.size, blank: m.blank, chart: m.chart,
-      letters: m.letters, color: m.color });
+    if (withJianpu()) busy("寫簡譜中……");
+    else busy("做 PDF 中……");
+    const r = await work({ cmd: "build", pieces, title: m.title, semis: m.semis, jianpu: withJianpu(), size: m.size, blank: m.blank,
+      chart: m.chart, letters: m.letters, color: m.color });
     if (!r.bytes) { alert("做不出新的譜，請洽負責的同工。"); return; }
     showMade(r);
   } catch (e) {
@@ -491,13 +492,22 @@ $("make").onclick = async () => {
   }
 };
 
+/** 移調模式的譜只移調、不寫簡譜；改成兩種模式之前送的移調譜（收件服務沒回 jianpu: false）有寫 */
+function withJianpu() {
+  return S.meta.jianpu !== false;
+}
+
 function showMade(r) {
-  const name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}-簡譜.pdf`;
+  let name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}.pdf`;
+  if (withJianpu()) name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}-簡譜.pdf`;
   if (made) URL.revokeObjectURL(made.url);
   const file = new File([r.bytes], name, { type: "application/pdf" });
   made = { file, url: URL.createObjectURL(file) };
-  let text = `新的譜做好了：${r.summary.pages} 頁、${r.summary.numbers} 個數字。`;
-  if (!r.summary.numbers) text = `新的譜做好了：${r.summary.pages} 頁（這份譜沒有人聲的行，沒有標簡譜）。`;
+  let text = `新的譜做好了：${r.summary.pages} 頁。`;
+  if (withJianpu()) {
+    text = `新的譜做好了：${r.summary.pages} 頁、${r.summary.numbers} 個數字。`;
+    if (!r.summary.numbers) text = `新的譜做好了：${r.summary.pages} 頁（這份譜沒有人聲的行，沒有標簡譜）。`;
+  }
   for (const k of r.summary.key_changes || []) text += `\n第 ${k.at} 小節轉調（${k.from_key} → ${k.to_key}）。`;
   $("made-text").textContent = text;
   $("made-dl").href = made.url;

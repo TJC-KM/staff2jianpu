@@ -1,4 +1,4 @@
-"""兩個辨識程式合用（網頁「附加功能：先移調，再寫簡譜」用；從 _test/移調試驗/dual.py 搬來）。
+"""兩個辨識程式合用（網頁的「移調」模式用；從 _test/移調試驗/dual.py 搬來）。
 
 Audiveris 的譜當底（排版、拍號、調號照它），homr 那一頁的行數、每行譜表數、每行小節數都跟 Audiveris 一樣，
 就把那一頁的音換成 homr 的；兩個讀得不一樣的小節，音標成紅色（改譜頁顯示成黃色，印出來的譜不畫紅色）。
@@ -6,7 +6,7 @@ Audiveris 的譜當底（排版、拍號、調號照它），homr 那一頁的�
 拍數不對的小節也標紅。
 
   recognize(pdf, audiveris, homr_python, log) → 原調的 MusicXML（一首一個）
-homr 另外裝在 .venv-homr（見 MAINTENANCE.md「先移調，再寫簡譜」），用 homr_pages.py 一頁一頁認；沒裝就只用 Audiveris。
+homr 另外裝在 .venv-homr（見 MAINTENANCE.md「移調模式」），用 homr_pages.py 一頁一頁認；沒裝就只用 Audiveris。
 """
 import copy
 import glob

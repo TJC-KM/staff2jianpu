@@ -1,0 +1,28 @@
+# 附加功能「先移調，再寫簡譜」用的 homr 環境（只有處理排隊的筆電要裝，不放進桌面版）
+# 版本照 2026-12-09 試驗、驗過的那一份鎖定；換版本前先照 MAINTENANCE.md「改程式之後怎麼確認」比對
+# 安裝：py -3.14 -m venv .venv-homr，再 .venv-homr\Scripts\pip install -r requirements-homr.txt
+homr[cpu]==0.7.1
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6
+colorlog==6.12.0
+flatbuffers==25.12.19
+idna==3.21
+numpy==2.5.5
+omegaconf==2.4.0
+onnxruntime==1.32.0
+opencv-python-headless==4.14.0.94
+packaging==26.4
+pillow==12.3.0
+protobuf==7.36.2
+pyclipper==1.4.0
+pypdfium2==5.15.2
+PyYAML==6.0.4
+rapidocr==3.10.1
+requests==2.34.2
+shapely==2.2.0
+six==1.17.0
+tqdm==4.70.1
+types-Pillow==10.2.0.20240822
+typing_extensions==4.16.0
+urllib3==2.8.0

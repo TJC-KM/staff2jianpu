@@ -81,7 +81,10 @@ function makeFile(id) {
   return {
     getUrl: () => "https://drive.google.com/file/d/" + id + "/view?usp=drivesdk",
     setSharing: (a, p) => { files[id].sharing = a + "/" + p; },
-    getBlob: () => ({ getBytes: () => files[id].bytes }),
+    getBlob: () => ({
+      getBytes: () => files[id].bytes,
+      getDataAsString: () => (typeof files[id].bytes === "string" ? files[id].bytes : Buffer.from(files[id].bytes.map((b) => (b < 0 ? b + 256 : b))).toString("utf8")),
+    }),
     getName: () => files[id].name,
   };
 }
@@ -123,6 +126,7 @@ const ctx = {
     base64Decode: (s) => Array.from(Buffer.from(s, "base64")).map((b) => (b > 127 ? b - 256 : b)),
     base64Encode: (bytes) => Buffer.from(bytes.map((b) => (b < 0 ? b + 256 : b))).toString("base64"),
     newBlob: (bytes, mime, name) => ({ bytes, mime, name }),
+    getUuid: () => require("crypto").randomUUID(),
     formatDate: (d, tz, fmt) => {
       const t = tw(d);
       return fmt.replace("yyyy", t.getUTCFullYear()).replace("MM", pad(t.getUTCMonth() + 1)).replace("dd", pad(t.getUTCDate()))
@@ -165,7 +169,10 @@ http.createServer((req, res) => {
     sh.rows.slice(1).forEach((r) => { if (r[s] === "處理中") r[t] = new Date(Date.now() - 4 * 3600 * 1000); });
     res.writeHead(200, cors); res.end("{}"); return;
   }
-  if (req.method === "GET") { res.writeHead(200, cors); res.end(ctx.doGet().text); return; }
+  if (req.method === "GET") {
+    const parameter = Object.fromEntries(new URL(req.url, "http://127.0.0.1").searchParams);
+    res.writeHead(200, cors); res.end(ctx.doGet({ parameter }).text); return;
+  }
   let body = "";
   req.on("data", (c) => (body += c));
   req.on("end", () => {

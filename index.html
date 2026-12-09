@@ -125,7 +125,18 @@
     font: inherit; font-size: 20px; border: 1px solid #bbb; border-radius: 10px;
   }
   .hint { color: var(--muted); font-size: 15px; margin: 8px 0 14px; }
-  #scan-state { min-height: 1.6em; margin: 14px 0 0; white-space: pre-line; }
+  /* 附加功能：先移調，再寫簡譜（一個按鈕加說明，按了才打開） */
+  .extra { margin: 0 0 20px; padding: 12px 14px; border: 1px dashed #b9c6dd; border-radius: 14px; }
+  .extra-label { font-weight: bold; margin: 0 0 2px; }
+  .extra-hint { color: var(--muted); font-size: 16px; margin: 0 0 10px; }
+  #to-transpose { font-size: 20px; padding: 12px; }
+  #to-transpose.on { background: #eef4ff; }
+  .semis { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .semis .way { justify-content: center; }
+  #tr-no-way { color: var(--muted); margin: 0; }
+  #scan-state, #tr-state { min-height: 1.6em; margin: 14px 0 0; white-space: pre-line; }
+  #tr-state.ok { color: var(--green); font-weight: bold; }
+  #tr-state.bad { color: var(--red); }
   #scan-state.ok { color: var(--green); font-weight: bold; }
   #scan-state.bad { color: var(--red); }
   /* 電腦版下載：手機、平板不顯示 */
@@ -171,6 +182,13 @@
     </label>
   </div>
   <p class="kind-hint">不確定是哪一種？先選第一個試試，是掃描的譜會提醒您。</p>
+
+  <!-- 附加功能：只放一個按鈕加說明（負責人決定），按了才打開下面的 transpose-box；程式跟上面兩個功能分開 -->
+  <div class="extra">
+    <p class="extra-label">附加功能：先移調，再寫簡譜</p>
+    <p class="extra-hint">給伴奏、幹部用：整份譜（人聲、鋼琴）降半音或降全音、重新排好，人聲再標上簡譜。</p>
+    <button class="big-btn plain" id="to-transpose" type="button">先移調，再寫簡譜</button>
+  </div>
 
   <!-- 設定放在選檔按鈕上面：選了檔案就馬上開始標，要先設定好 -->
   <div class="options" id="settings" hidden>
@@ -279,6 +297,61 @@
     <p class="hint">送出的譜、名字和 Email 會存在教會的雲端硬碟，只用來把標好的譜傳給您。</p>
   </section>
 
+  <!-- 附加功能：先移調，再寫簡譜。送到掃描的收件服務排隊（多帶 transpose），跟掃描的譜共用每天的份數 -->
+  <section class="scan" id="transpose-box" aria-label="先移調，再寫簡譜" hidden>
+    <p class="scan-intro">電腦辨識原譜後，整份譜（人聲、鋼琴）換調、重新排好，人聲再標上簡譜，用 LINE 小幫手或 Email 傳給您。</p>
+    <p class="tip">⚠️ 電腦辨識可能有少數錯音。收到的訊息裡有「自己改」的連結，有錯音可以點進去改，改好直接下載新的譜。</p>
+
+    <p class="step">① 要降多少？</p>
+    <div class="semis ways" role="radiogroup" aria-label="要降多少">
+      <label class="way"><input type="radio" name="tr-semis" value="-1" checked><span class="text">降半音</span></label>
+      <label class="way"><input type="radio" name="tr-semis" value="-2"><span class="text">降全音</span></label>
+    </div>
+
+    <p class="step">② 好了要怎麼傳給您？</p>
+    <div class="ways" role="radiogroup" aria-label="好了要怎麼傳給您">
+      <label class="way"><input type="radio" name="tr-way" value="LINE">
+        <svg class="svg-icon line-color" aria-hidden="true"><use href="#i-line"/></svg>
+        <span class="text">LINE 小幫手<small>大約 2 小時內</small></span>
+      </label>
+      <label class="way"><input type="radio" name="tr-way" value="Email">
+        <svg class="svg-icon mail-color" aria-hidden="true"><use href="#i-mail"/></svg>
+        <span class="text">Email<small>大約 1 小時內</small></span>
+      </label>
+      <label class="way"><input type="radio" name="tr-way" value="both">
+        <span class="pair" aria-hidden="true">
+          <svg class="svg-icon line-color"><use href="#i-line"/></svg>
+          <svg class="svg-icon mail-color"><use href="#i-mail"/></svg>
+        </span>
+        <span class="text">兩個都要<small>LINE、Email 都會收到</small></span>
+      </label>
+    </div>
+    <p class="scan-after">處理的電腦沒開時會晚一點。如果沒收到，請洽冠勉。平日佳。</p>
+
+    <p class="step">③ 填收件資料</p>
+    <p id="tr-no-way">請先在 ② 選好要怎麼收。</p>
+    <div id="tr-line-box" hidden>
+      <label class="field">名字（含姓氏）
+        <input id="tr-line" autocomplete="name" placeholder="例如：王小明">
+      </label>
+      <p class="hint">要先加 LINE 小幫手好友，傳一個貼圖給它。</p>
+    </div>
+    <div id="tr-email-box" hidden>
+      <label class="field">Email
+        <input id="tr-email" type="email" autocomplete="email" inputmode="email" placeholder="例如：name@gmail.com">
+      </label>
+    </div>
+
+    <p class="step">④ 選譜的 PDF 檔送出</p>
+    <p class="hint">打譜軟體匯出的、掃描或拍照的 PDF 都可以。數字大小、數字或英文字、顏色、轉調留白、升降記號對照圖，照上面的設定。</p>
+    <label class="big-btn" id="tr-pick" role="button" aria-disabled="false">
+      選擇譜的 PDF 檔送出
+      <input type="file" id="tr-file" accept="application/pdf,.pdf" hidden>
+    </label>
+    <div id="tr-state"></div>
+    <p class="hint">送出的譜、名字和 Email 會存在教會的雲端硬碟，只用來把換好調的譜傳給您。</p>
+  </section>
+
   <!-- 電腦版（桌面版）下載：連到 GitHub Releases 的最新版；手機、平板裝不了，不顯示 -->
   <section class="desktop" id="desktop" aria-label="電腦版下載" hidden>
     <p class="step">電腦版：掃描的譜 10 分鐘內就好</p>
@@ -346,6 +419,19 @@
   <button class="big-btn" id="done-ok">知道了</button>
 </dialog>
 
+<!-- 移調的譜送出後的提示框：內容由 showTransposeDone() 填 -->
+<dialog id="tr-done" aria-labelledby="tr-done-title">
+  <div class="done-head">
+    <svg class="svg-icon done-check" aria-hidden="true"><use href="#i-check"/></svg>
+    <p class="done-title" id="tr-done-title">已經收到</p>
+    <p class="done-file" id="tr-done-file"></p>
+  </div>
+  <p class="tip" id="tr-done-warn" hidden></p>
+  <ul class="done-rows" id="tr-done-rows"></ul>
+  <p class="done-note">會收到一份換好調、標好簡譜的譜，和「自己改」的連結。沒收到請洽冠勉。</p>
+  <button class="big-btn" id="tr-done-ok">知道了</button>
+</dialog>
+
 <script src="share-link.js" data-title="五線譜加簡譜" data-emoji="🎵"></script>
 <script>
   const $ = (id) => document.getElementById(id);
@@ -398,6 +484,9 @@
     const copy = help.cloneNode(true);
     copy.removeAttribute("id");
     $("scan-pick").after(copy);
+    const copy2 = help.cloneNode(true);
+    copy2.removeAttribute("id");
+    $("tr-pick").after(copy2);
   }
   if (!handheld) {
     $("desktop").hidden = false;
@@ -412,8 +501,11 @@
   }
 
   // 先選譜的種類（score：打譜軟體的 PDF、scan：掃描或拍照的 PDF），下面只顯示那一個功能。
-  // 選過的記在這支手機上；網址後面加 #scan 直接打開掃描的
+  // 附加功能「先移調，再寫簡譜」是另一個按鈕（transpose），按了兩個單選都取消。
+  // 選過的記在這支手機上；網址後面加 #scan、#transpose 直接打開那一個
+  let transposeOn = false;
   function kindNow() {
+    if (transposeOn) return "transpose";
     const checked = document.querySelector('input[name="kind"]:checked');
     if (!checked) return "";
     return checked.value;
@@ -426,11 +518,19 @@
     $("settings").hidden = kind === "";
     $("score-box").hidden = kind !== "score";
     $("scan-box").hidden = kind !== "scan";
+    $("transpose-box").hidden = kind !== "transpose";
+    $("to-transpose").classList.toggle("on", kind === "transpose");
   }
   function chooseKind(kind) {
-    const radio = document.querySelector('input[name="kind"][value="' + kind + '"]');
-    if (!radio) return;
-    radio.checked = true;
+    if (kind === "transpose") {
+      transposeOn = true;
+      document.querySelectorAll('input[name="kind"]').forEach((el) => { el.checked = false; });
+    } else {
+      const radio = document.querySelector('input[name="kind"][value="' + kind + '"]');
+      if (!radio) return;
+      transposeOn = false;
+      radio.checked = true;
+    }
     showKind();
     try { localStorage.setItem("kind", kind); } catch (err) { /* 不能記就每次選 */ }
   }
@@ -440,6 +540,7 @@
   let firstKind = "";
   try { firstKind = localStorage.getItem("kind") || ""; } catch (err) { /* 不能用 localStorage */ }
   if (location.hash === "#scan") firstKind = "scan";
+  if (location.hash === "#transpose") firstKind = "transpose";
   if (firstKind) chooseKind(firstKind);
 
   // 讀到的是掃描的譜：請他改用「掃描或拍照的 PDF」。
@@ -452,6 +553,10 @@
     $("scan-box").scrollIntoView({ behavior: "smooth", block: "start" });
   }
   $("to-scan").addEventListener("click", goScan);
+  $("to-transpose").addEventListener("click", () => {
+    chooseKind("transpose");
+    $("transpose-box").scrollIntoView({ behavior: "smooth", block: "start" });
+  });
 
   function setState(text, cls) {
     $("state").textContent = text;
@@ -824,6 +929,148 @@
     } finally {
       scanBusy = false;
       $("scan-pick").setAttribute("aria-disabled", "false");
+    }
+  });
+
+  // 附加功能：先移調，再寫簡譜。送到同一個收件服務（多帶 transpose：-1 降半音、-2 降全音），
+  // 維護的電腦用兩個辨識程式認、移調、重新排版、寫簡譜（transpose2jianpu.py）。跟上面兩個功能的程式分開
+  let trBusy = false;
+  try {
+    $("tr-line").value = localStorage.getItem("scan-line") || "";
+    $("tr-email").value = localStorage.getItem("scan-email") || "";
+    const saved = localStorage.getItem("scan-way");
+    const radio = document.querySelector('input[name="tr-way"][value="' + saved + '"]');
+    if (radio) radio.checked = true;
+  } catch (err) { /* 不能用 localStorage 就每次打 */ }
+
+  function trWay() {
+    const checked = document.querySelector('input[name="tr-way"]:checked');
+    if (!checked) return "";
+    return checked.value;
+  }
+  function trSemis() {
+    return Number(document.querySelector('input[name="tr-semis"]:checked').value);
+  }
+  function showTrFields() {
+    const way = trWay();
+    document.querySelectorAll("#transpose-box .way").forEach((el) => {
+      el.classList.toggle("on", el.querySelector("input").checked);
+    });
+    $("tr-no-way").hidden = way !== "";
+    $("tr-line-box").hidden = !(way === "LINE" || way === "both");
+    $("tr-email-box").hidden = !(way === "Email" || way === "both");
+  }
+  document.querySelectorAll('input[name="tr-way"], input[name="tr-semis"]').forEach((el) => {
+    el.addEventListener("change", showTrFields);
+  });
+  showTrFields();
+
+  function trProblem() {
+    const way = trWay();
+    if (!way) return "請先選好了要用 LINE 還是 Email 傳給您。";
+    if (way !== "Email" && !$("tr-line").value.trim()) return "請填您的名字（含姓氏）。";
+    if (way !== "LINE" && !$("tr-email").value.trim()) return "請填您的 Email。";
+    return "";
+  }
+  function setTrState(text, cls) {
+    $("tr-state").textContent = text;
+    $("tr-state").className = cls || "";
+  }
+  function trDoneText(name, r, lineName, email) {
+    let text = "已經收到〈" + name + "〉（" + (trSemis() === -2 ? "降全音" : "降半音") + "）";
+    if (r.ahead > 0) text += "，前面還有 " + r.ahead + " 份";
+    const ways = [];
+    if (r.ways.indexOf("LINE") >= 0) ways.push("用 LINE 小幫手傳給「" + lineName + "」（大約 2 小時內）");
+    if (r.ways.indexOf("Email") >= 0) ways.push("寄到 " + email + "（大約 1 小時內）");
+    text += "。\n好了會" + ways.join("，也會") + "。";
+    if (r.note) text += "\n（" + r.note + "）";
+    return text;
+  }
+  function showTransposeDone(name, r, lineName, email) {
+    const d = $("tr-done");
+    if (typeof d.showModal !== "function") { alert(trDoneText(name, r, lineName, email)); return; }
+    let file = "〈" + name + "〉" + (trSemis() === -2 ? "降全音" : "降半音");
+    if (r.ahead > 0) file += "，前面還有 " + r.ahead + " 份";
+    $("tr-done-file").textContent = file;
+    $("tr-done-warn").textContent = r.note ? "⚠️ " + r.note : "";
+    $("tr-done-warn").hidden = !r.note;
+    const rows = $("tr-done-rows");
+    rows.textContent = "";
+    if (r.ways.indexOf("LINE") >= 0) {
+      rows.appendChild(doneRow("i-line", "line-color", "LINE 小幫手傳給「" + lineName + "」", "大約 2 小時內"));
+    }
+    if (r.ways.indexOf("Email") >= 0) {
+      rows.appendChild(doneRow("i-mail", "mail-color", "寄到 " + email, "大約 1 小時內"));
+    }
+    d.showModal();
+  }
+  $("tr-done-ok").addEventListener("click", () => $("tr-done").close());
+
+  $("tr-pick").addEventListener("click", (e) => {
+    if (trBusy) { e.preventDefault(); return; }
+    const problem = trProblem();
+    if (problem) {
+      e.preventDefault();
+      showAlert(problem);
+    }
+  });
+  $("tr-pick").addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); $("tr-pick").click(); }
+  });
+  $("tr-pick").tabIndex = 0;
+
+  $("tr-file").addEventListener("change", async (e) => {
+    const f = e.target.files[0];
+    e.target.value = "";
+    if (!f || trBusy) return;
+    const way = trWay();
+    let lineName = "";
+    let email = "";
+    if (way !== "Email") lineName = $("tr-line").value.trim();
+    if (way !== "LINE") email = $("tr-email").value.trim();
+    if (await notPdf(f)) {
+      showAlert("這個檔案不是 PDF。\n請先把譜存成 PDF 檔（檔名結尾是 .pdf）再送。");
+      return;
+    }
+    if (f.size > SCAN_MAX) {
+      showAlert("檔案太大（超過 20 MB），沒辦法送。");
+      return;
+    }
+    trBusy = true;
+    $("tr-pick").setAttribute("aria-disabled", "true");
+    setTrState("傳送中：" + f.name + "（檔案大的話要等一下）");
+    try {
+      const data = await fileBase64(f);
+      const size = Number(document.querySelector('input[name="size"]:checked').value);
+      const res = await fetch(SCAN_URL, {
+        method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" },
+        body: JSON.stringify({ action: "submit", name: f.name, data, lineName, email, size, blank: $("blank").checked, chart: $("chart").checked,
+                               letters: checkedOn("letters"), color: checkedOn("color"), transpose: trSemis() }),
+      });
+      const r = await res.json();
+      if (r.ok) {
+        try {
+          localStorage.setItem("scan-way", way);
+          localStorage.setItem("scan-line", $("tr-line").value.trim());
+          localStorage.setItem("scan-email", $("tr-email").value.trim());
+        } catch (err) { /* 記不住也沒關係 */ }
+        setTrState(trDoneText(f.name, r, lineName, email), "ok");
+        showTransposeDone(f.name, r, lineName, email);
+      } else if (r.refused) {
+        setTrState(r.error, "bad");
+        showAlert(r.error);
+      } else {
+        console.warn("移調的譜送出失敗：", r.error);
+        setTrState(SCAN_FAILED, "bad");
+        showAlert(SCAN_FAILED);
+      }
+    } catch (err) {
+      console.warn("移調的譜送出失敗：", err);
+      setTrState(SCAN_FAILED, "bad");
+      showAlert(SCAN_FAILED);
+    } finally {
+      trBusy = false;
+      $("tr-pick").setAttribute("aria-disabled", "false");
     }
   });
 </script>

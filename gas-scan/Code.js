@@ -1,8 +1,9 @@
 /**
  * 五線譜加簡譜：掃描的譜收件服務（Apps Script 網頁應用程式，跟 gas/ 的存檔服務是兩個專案）
  *
- * 網頁（index.html「掃描的譜」）把 PDF 送進來排隊，記在派工記錄試算表；
- * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜再傳回來。
+ * 網頁（index.html「掃描的譜」、附加功能「先移調，再寫簡譜」）把 PDF 送進來排隊，記在派工記錄試算表；
+ * 維護的電腦（scan_queue.py）定時帶鑰匙來領工作，標好簡譜（或移好調、標好簡譜）再傳回來。
+ * 移調的譜另外存一份辨識好的原調譜（不公開），改譜頁（edit.html#鑰匙）用 doGet 帶鑰匙來拿。
  * 標好的譜（橘框標記、列印用兩份）存到「02.詩譜/加工回覆區」；要用 LINE 回覆的，寫到小幫手的發送排程（Schedule），由小幫手發出。
  *
  * 試算表、資料夾 ID 和鑰匙放在指令碼屬性，不寫在程式裡（這個 repo 是公開的）：
@@ -13,7 +14,7 @@
  */
 
 const HEADERS = ['編號', '收件時間', '原檔名', '原檔', '回覆方式', 'Email', 'LINE 姓名', 'LINE 編號', '設定',
-  '狀態', '開始處理', '處理次數', '處理完成時間', '標好的譜', '列印用的譜', '結果摘要', 'Email 回覆', 'LINE 回覆', '備註'];
+  '狀態', '開始處理', '處理次數', '處理完成時間', '標好的譜', '列印用的譜', '結果摘要', 'Email 回覆', 'LINE 回覆', '備註', '原調譜', '改譜鑰匙'];
 const OUT_FOLDER = '加工回覆區';
 const USERS_TAB = 'Users';
 const SCHEDULE_TAB = 'Schedule';
@@ -27,9 +28,47 @@ const TIME_COLUMNS = ['收件時間', '開始處理', '處理完成時間'];
 const NOTICE = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。';
 const NOTICE_CLEAN = '這是電腦辨識掃描譜標的，可能有錯，請對照五線譜確認。';
 const NO_CHART = '第一頁左上角沒有空位，這次沒有加上升降記號對照圖。';
+const NOTICE_TRANSPOSE = '這是電腦辨識原譜後自動移調、標的簡譜，可能有少數錯音，請對照原譜確認。';
+const SEMI_NAME = { '-1': '降半音', '-2': '降全音' };
+const EDIT_PAGE = 'https://jianpu.liming-tjc.org/edit.html';
 
-function doGet() {
-  return reply({ ok: true, service: '五線譜加簡譜：掃描的譜收件服務' });
+function doGet(e) {
+  const key = e && e.parameter ? e.parameter.score : '';
+  if (!key) return reply({ ok: true, service: '五線譜加簡譜：掃描的譜收件服務' });
+  try {
+    return reply(score(String(key)));
+  } catch (err) {
+    console.error(err);
+    return reply({ ok: false, error: '譜打不開，請稍後再試一次。' });
+  }
+}
+
+/**
+ * 改譜頁帶鑰匙來拿辨識好的原調譜（鑰匙對得上派工記錄的「改譜鑰匙」才給）
+ */
+function score(key) {
+  if (!/^[0-9a-f]{64}$/.test(key)) return { ok: false, error: '網址不完整，請從 LINE 或 Email 裡的連結重新打開。' };
+  const sheet = jobSheet();
+  const col = columns(sheet);
+  const data = sheet.getDataRange().getValues();
+  for (let i = 1; i < data.length; i++) {
+    const r = data[i];
+    if (String(r[col['改譜鑰匙'] - 1]).trim() !== key) continue;
+    const text = DriveApp.getFileById(fileId(r[col['原調譜'] - 1])).getBlob().getDataAsString('UTF-8');
+    const setting = parseSetting(r[col['設定'] - 1]);
+    return {
+      ok: true,
+      title: String(r[col['原檔名'] - 1]).replace(/\.pdf$/i, ''),
+      semis: setting.semis,
+      size: setting.size,
+      blank: setting.blank,
+      chart: setting.chart,
+      letters: setting.letters,
+      color: setting.color,
+      xmls: JSON.parse(text).xmls,
+    };
+  }
+  return { ok: false, error: '找不到這份譜，可能已經刪掉了。請洽負責的同工。' };
 }
 
 function doPost(e) {
@@ -76,6 +115,8 @@ function submit(body) {
   const chart = body.chart === true;
   const letters = body.letters === true; // 寫英文字 d r m（預設寫數字）
   const color = body.color === true; // 每一部不同顏色（預設都用藍色）
+  let semis = 0; // 附加功能：先移調（降半音 -1、降全音 -2），再寫簡譜
+  if ([-1, -2].indexOf(Number(body.transpose)) >= 0) semis = Number(body.transpose);
 
   let lineId = '';
   let note = '';
@@ -136,7 +177,7 @@ function submit(body) {
       'Email': safe(email),
       'LINE 姓名': safe(lineName),
       'LINE 編號': lineId,
-      '設定': settingText(size, blank, chart, letters, color),
+      '設定': settingText(size, blank, chart, letters, color, semis),
       '狀態': '待處理',
       '備註': note,
     });
@@ -188,6 +229,7 @@ function nextJob() {
           chart: setting.chart,
           letters: setting.letters,
           color: setting.color,
+          transpose: setting.semis,
           email: String(r[col['Email'] - 1]).trim(),
           line: String(r[col['LINE 編號'] - 1]).trim() !== '',
           tries: tries,
@@ -213,11 +255,14 @@ function jobDone(body) {
     const r = found.values;
     const oldUrl = String(r[col['標好的譜'] - 1]).trim();
     if (r[col['狀態'] - 1] === '完成' && oldUrl) {
-      return { ok: true, url: oldUrl, cleanUrl: String(r[col['列印用的譜'] - 1]).trim(), again: true };
+      return { ok: true, url: oldUrl, cleanUrl: String(r[col['列印用的譜'] - 1]).trim(),
+        editUrl: editUrl(String(r[col['改譜鑰匙'] - 1]).trim()), again: true };
     }
 
     const title = String(r[col['原檔名'] - 1]);
     const base = title.replace(/\.pdf$/i, '');
+    const semis = parseSetting(r[col['設定'] - 1]).semis;
+    if (semis) return transposeDone(sheet, col, found, body, title, base, semis);
     const url = saveResult(body.data, base + '-簡譜-橘框標記.pdf');
     let cleanUrl = '';
     if (body.clean) cleanUrl = saveResult(body.clean, base + '-簡譜-列印用.pdf');
@@ -240,6 +285,43 @@ function jobDone(body) {
 }
 
 /**
+ * 移調的譜傳回來：存換好調、標好簡譜的譜，另存原調譜（不公開）、產生改譜鑰匙；要 LINE 回覆的排進小幫手
+ */
+function transposeDone(sheet, col, found, body, title, base, semis) {
+  const r = found.values;
+  const url = saveResult(body.data, base + '-' + SEMI_NAME[String(semis)] + '-簡譜.pdf');
+  const values = {
+    '狀態': '完成',
+    '處理完成時間': new Date(),
+    '標好的譜': url,
+    '結果摘要': String(body.summary || '').slice(0, 3000),
+  };
+  let key = '';
+  if (Array.isArray(body.xmls) && body.xmls.length) {
+    const file = outFolder().createFile(
+      Utilities.newBlob(JSON.stringify({ xmls: body.xmls }), 'application/json', base + '-原調譜.json'));
+    key = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase();
+    values['原調譜'] = file.getUrl();
+    values['改譜鑰匙'] = key;
+  }
+  const lineId = String(r[col['LINE 編號'] - 1]).trim();
+  if (lineId) {
+    let text = '平安！您在「五線譜加簡譜」傳的〈' + title + '〉已經換好調（' + SEMI_NAME[String(semis)] + '）';
+    text += Number(body.numbers) > 0 ? '、標好簡譜了' : '了（這份譜沒有人聲的行，沒有標簡譜）';
+    text += '，請點連結下載：\n' + url;
+    if (key) text += '\n\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n' + editUrl(key);
+    if (body.chart === false) text += '\n\n' + NO_CHART;
+    values['LINE 回覆'] = queueLine(lineId, text + '\n\n' + NOTICE_TRANSPOSE);
+  }
+  setCells(sheet, found.row, col, values);
+  return { ok: true, url: url, editUrl: editUrl(key) };
+}
+
+function editUrl(key) {
+  return key ? EDIT_PAGE + '#' + key : '';
+}
+
+/**
  * 電腦處理失敗：記錄原因；要 LINE 回覆的通知一聲
  */
 function jobFailed(body) {
@@ -255,7 +337,8 @@ function jobFailed(body) {
     const lineId = String(r[col['LINE 編號'] - 1]).trim();
     const sent = String(r[col['LINE 回覆'] - 1]).trim();
     if (lineId && !sent) {
-      const text = '平安！很抱歉，您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉沒辦法自動標簡譜：' +
+      const what = parseSetting(r[col['設定'] - 1]).semis ? '移調、標簡譜' : '標簡譜';
+      const text = '平安！很抱歉，您在「五線譜加簡譜」傳的〈' + r[col['原檔名'] - 1] + '〉沒辦法自動' + what + '：' +
         reason + '。\n原檔已經留給維護的同工看看。';
       values['LINE 回覆'] = queueLine(lineId, text);
     }
@@ -471,8 +554,9 @@ function findRow(sheet, col, no) {
   throw new Error('找不到編號 ' + no);
 }
 
-function settingText(size, blank, chart, letters, color) {
-  let text = '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
+function settingText(size, blank, chart, letters, color, semis) {
+  let text = semis ? '先' + SEMI_NAME[String(semis)] + '、' : '';
+  text += '數字 ' + size + ' 點、' + (blank ? '轉調前後留白' : '轉調前後照標');
   if (chart) text += '、附對照圖';
   if (letters) text += '、寫英文字';
   if (color) text += '、彩色';
@@ -484,9 +568,12 @@ function parseSetting(text) {
   const m = s.match(/數字 (\d+) 點/);
   let size = 8;
   if (m) size = Number(m[1]);
+  let semis = 0;
+  if (s.indexOf('先降全音') >= 0) semis = -2;
+  else if (s.indexOf('先降半音') >= 0) semis = -1;
   return {
     size: size, blank: s.indexOf('照標') < 0, chart: s.indexOf('附對照圖') >= 0,
-    letters: s.indexOf('英文字') >= 0, color: s.indexOf('彩色') >= 0,
+    letters: s.indexOf('英文字') >= 0, color: s.indexOf('彩色') >= 0, semis: semis,
   };
 }
 

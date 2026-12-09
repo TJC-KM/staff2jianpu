@@ -1,0 +1,1063 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>改錯音：五線譜加簡譜</title>
+<style>
+  :root { --top: 64px; --panel: 0px; --blue: #1565c0; --edge: #2f6f8f; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: "Microsoft JhengHei", "PingFang TC", "Noto Sans TC", sans-serif; color: #222; background: #fff; -webkit-text-size-adjust: 100%; }
+  button { font: inherit; font-size: 17px; border: 1.5px solid var(--edge); background: #f3f8fa; color: #123; border-radius: 10px; padding: 6px 12px; min-height: 48px; cursor: pointer; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+  button:active { background: #d7e9f2; }
+  button:disabled { opacity: .35; cursor: default; }
+  button.main { background: var(--edge); color: #fff; }
+  button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+  button.ok { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+  #piece { font: inherit; font-size: 17px; min-height: 48px; border: 1.5px solid var(--edge); border-radius: 10px; background: #fff; padding: 0 8px; }
+  dialog { border: 0; border-radius: 14px; padding: 22px 20px 18px; width: min(92vw, 460px); font-size: 19px; line-height: 1.6; }
+  dialog::backdrop { background: rgba(0, 0, 0, .45); }
+  #made-text { margin: 0 0 16px; white-space: pre-line; }
+  .made-btns { display: grid; gap: 10px; }
+  .made-btns a, .made-btns button { display: block; text-align: center; text-decoration: none; font-size: 20px; padding: 12px; border-radius: 12px; }
+  .made-btns a { background: #2e7d32; color: #fff; }
+  #top { position: fixed; left: 0; right: 0; top: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid #c9d3da; background: #fafcfd; z-index: 5; }
+  #name { flex: 1 1 140px; font-size: 19px; font-weight: bold; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #score { position: fixed; left: 0; right: 0; top: var(--top); bottom: var(--panel); overflow-y: scroll; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+  #score svg { display: block; margin: 0 auto; }
+  #score g.sel, #score g.sel * { fill: var(--blue) !important; stroke: var(--blue); color: var(--blue); }
+  #score .selring { fill: rgba(21, 101, 192, .28); }
+  #score .shade-bad { fill: rgba(229, 57, 53, .17); }
+  #score .shade-unsure { fill: rgba(255, 193, 7, .30); }
+  #panel { position: fixed; left: 0; right: 0; bottom: 0; background: #f4f7f9; border-top: 2px solid var(--edge); padding: 8px 10px 10px; z-index: 6; box-shadow: 0 -4px 10px rgba(0,0,0,.08); }
+  #info { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; font-size: 18px; }
+  #where { font-weight: bold; }
+  #what { color: #555; }
+  #beats { flex: 1 1 200px; font-size: 16px; }
+  #info .nav { display: flex; gap: 6px; margin-left: auto; }
+  #beats.bad { color: #c62828; font-weight: bold; }
+  #beats.good { color: #2e7d32; }
+  .rows { display: flex; flex-wrap: wrap; gap: 7px 18px; margin-top: 7px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .big { font-size: 22px; min-width: 64px; }
+  #hello { max-width: 680px; margin: 30px auto 60px; padding: 0 20px; font-size: 19px; line-height: 1.75; }
+  #hello h1 { font-size: 26px; margin: 0 0 10px; }
+  #hello ol { padding-left: 1.4em; }
+  #hello .chip { display: inline-block; padding: 0 8px; border-radius: 5px; }
+  #loading.bad { color: #c62828; font-weight: bold; }
+  #busy { position: fixed; right: 14px; bottom: calc(var(--panel) + 14px); background: rgba(0,0,0,.7); color: #fff; padding: 6px 14px; border-radius: 20px; font-size: 16px; z-index: 9; }
+  #toast { position: fixed; left: 50%; top: calc(var(--top) + 14px); transform: translateX(-50%); background: #2e7d32; color: #fff; padding: 8px 18px; border-radius: 20px; font-size: 17px; z-index: 9; }
+  @media (max-width: 600px) {  /* 手機：畫面太小，按鈕縮小一點，譜才露得出來 */
+    button { font-size: 15px; min-height: 40px; padding: 4px 8px; border-radius: 8px; }
+    .big { font-size: 17px; min-width: 0; }
+    #name { font-size: 16px; }
+    #info, #beats { font-size: 15px; }
+    .rows { gap: 5px 12px; }
+  }
+</style>
+</head>
+<body>
+<header id="top">
+  <span id="name">改錯音</span>
+  <select id="piece" hidden aria-label="第幾首"></select>
+  <button id="next" disabled>下一個要看的 ▶</button>
+  <button id="smaller" disabled title="譜變小">譜小</button>
+  <button id="bigger" disabled title="譜變大">譜大</button>
+  <button id="undo" disabled>復原</button>
+  <button id="make" class="main" disabled>做新的譜</button>
+</header>
+
+<main id="score">
+  <div id="hello">
+    <h1>改錯音</h1>
+    <p id="loading">正在打開譜，第一次要等幾秒……</p>
+    <ol>
+      <li>手邊放原譜，<b>邊彈邊看</b>這份電腦讀的譜。看到不對的音，<b>用手指點那個音</b>，下面會出現按鈕可以改。</li>
+      <li><span class="chip" style="background:rgba(229,57,53,.17)">粉紅色底</span>：這一行的拍子加起來不對，一定有錯。
+          <span class="chip" style="background:rgba(255,193,7,.30)">黃色底</span>：電腦沒把握，請特別對一下。
+          按上面「下一個要看的」會一個一個跳過去。</li>
+      <li>改好按上面的「<b>做新的譜</b>」，電腦會重新換調、標上簡譜，做好就能下載或分享。改到一半關掉也沒關係，下次從同一個連結打開會問您要不要接著改。</li>
+    </ol>
+    <p>看的是<b>原本的調</b>，跟原譜一樣，方便對照；做新的譜時才換成您選的調。建議用平板或電腦。</p>
+  </div>
+</main>
+
+<section id="panel" hidden>
+  <div id="info">
+    <span id="where"></span><span id="what"></span><span id="beats"></span>
+    <span class="nav"><button id="prev" title="前一個音">◀</button><button id="fwd" title="後一個音">▶</button><button id="close">收起來</button></span>
+  </div>
+  <div class="rows">
+  <div class="row">
+    <button class="big" id="up">▲ 高一點</button><button class="big" id="down">▼ 低一點</button>
+    <button class="big" data-alter="1">♯</button><button class="big" data-alter="-1">♭</button><button class="big" data-alter="0">♮</button>
+  </div>
+  <div class="row">
+    <button data-type="whole">全音符</button><button data-type="half">二分音符</button><button data-type="quarter">四分音符</button>
+    <button data-type="eighth">八分音符</button><button data-type="16th">十六分音符</button><button id="dot">附點</button>
+  </div>
+  <div class="row">
+    <button id="del">刪掉</button><button id="chordAdd">加一個同時彈的音</button><button id="addAfter">後面加一個音</button>
+    <button id="split">分成兩個</button><button id="ok" class="ok">這小節沒問題 ✓</button>
+  </div>
+  </div>
+</section>
+
+<div id="busy" hidden>畫譜中……</div>
+<div id="toast" hidden></div>
+
+<dialog id="made" aria-labelledby="made-text">
+  <p id="made-text"></p>
+  <div class="made-btns">
+    <a id="made-dl">下載新的譜</a>
+    <button id="made-share" hidden>分享新的譜</button>
+    <button id="made-close">回去繼續改</button>
+  </div>
+</dialog>
+
+<script>
+"use strict";
+const NS = "http://www.w3.org/2000/svg";
+const STEPS = "CDEFGAB";
+const STEP_SEMI = [0, 2, 4, 5, 7, 9, 11];
+const TYPE_Q = { breve: 8, whole: 4, half: 2, quarter: 1, eighth: 0.5, "16th": 0.25, "32nd": 0.125, "64th": 0.0625 };
+const TYPE_NAME = { breve: "倍全音符", whole: "全音符", half: "二分音符", quarter: "四分音符", eighth: "八分音符", "16th": "十六分音符", "32nd": "三十二分音符", "64th": "六十四分音符" };
+const ACC = { "-2": "flat-flat", "-1": "flat", "0": "natural", "1": "sharp", "2": "double-sharp" };
+// MusicXML 規定 note 底下的順序；新加的元素照這個插
+const ORDER = ["grace", "cue", "chord", "pitch", "unpitched", "rest", "duration", "tie", "instrument", "voice", "type", "dot",
+  "accidental", "time-modification", "stem", "notehead", "staff", "beam", "notations", "lyric"];
+const RED = "#E00000";
+const SCALES = [30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100];
+// 換好調的譜傳回來時，鑰匙對得上才給原調譜（gas-scan/Code.js 的 doGet）。換部署時這裡跟 index.html 的 SCAN_URL 一起換
+const SCAN_URL = "https://script.google.com/macros/s/AKfycby6L5z00Wxpoz4iq8D0HCfY3Tb_uN04rGlTFm2NQhXgLSS0_q0dOEmcjB6mDpPNGFpZ/exec";
+const SEMI_NAME = { "-1": "降半音", "-2": "降全音" };
+const S = { tk: null, doc: null, docs: [], cur: 0, meta: null, sel: null, undo: [], nextId: 0, info: null, width: 0, ctx: null, beam: null,
+  scale: Number(localStorage.getItem("edit.scale")) || 50 };
+const $ = id => document.getElementById(id);
+
+function say(t, bad = true) { $("loading").textContent = t; $("loading").classList.toggle("bad", bad); }
+function failLoad() { say("畫譜的程式載入失敗：請確認有網路，再重新整理一次。"); }
+/** 畫譜的程式（Verovio）載入好了：照網址 # 後面的鑰匙去拿譜 */
+function vrvReady(tk, Toolkit, mod) {
+  S.tk = tk; S.Toolkit = Toolkit; S.mod = mod;
+  loadScore();
+}
+
+async function loadScore() {
+  const test = new URLSearchParams(location.search).get("url");  // 測試用：?url=同網站上的原調譜
+  if (test && new URL(test, location.href).origin === location.origin) {
+    const t = await (await fetch(test)).text();
+    openScore([t], { key: "test", title: decodeURIComponent(test.split("/").pop()).replace(/(-原調)?\.(musicxml|xml)$/i, ""),
+      semis: -1, size: 8, blank: true, chart: false, letters: false, color: false });
+    return;
+  }
+  const key = location.hash.slice(1);
+  if (!/^[0-9a-f]{64}$/.test(key)) { say("網址不完整，請從 LINE 或 Email 裡的連結重新打開。"); return; }
+  let r;
+  try {
+    r = await (await fetch(SCAN_URL + "?score=" + key)).json();
+  } catch (e) {
+    console.warn(e);
+    say("打不開譜：請確認有網路，再重新整理一次。");
+    return;
+  }
+  if (!r.ok || !Array.isArray(r.xmls)) { say(r.error || "打不開譜，請洽負責的同工。"); return; }
+  openScore(r.xmls, Object.assign({}, r, { key }));
+}
+
+// ---- 讀 MusicXML 的小工具 ----
+function kids(el, tag) { return [...el.children].filter(c => c.tagName === tag); }
+function child(el, tag) { return kids(el, tag)[0] || null; }
+function text(el, tag) { const c = el && child(el, tag); return c ? c.textContent.trim() : null; }
+function num(el, tag) { return Number(text(el, tag) || 0); }
+function make(tag, txt) { const e = S.doc.createElement(tag); if (txt != null) e.textContent = String(txt); return e; }
+function setText(el, tag, val) { let c = child(el, tag); if (!c) { c = make(tag); place(el, c); } c.textContent = String(val); }
+function place(note, el) {
+  const k = ORDER.indexOf(el.tagName);
+  const after = [...note.children].find(c => ORDER.indexOf(c.tagName) > k || ORDER.indexOf(c.tagName) < 0);
+  note.insertBefore(el, after || null);
+}
+function parts() { return kids(S.doc.documentElement, "part"); }
+function measures(p) { return kids(p, "measure"); }
+function where(m) { const p = m.parentNode; return { pi: parts().indexOf(p), mi: measures(p).indexOf(m) }; }
+function noteEl(id) { return id ? S.doc.querySelector(`note[id="${id}"]`) : null; }
+function isRest(n) { return !!child(n, "rest"); }
+function staffOf(n) { return text(n, "staff") || "1"; }
+function voiceOf(n) { return text(n, "voice") || "1"; }
+function newId() { return "n" + (++S.nextId); }
+
+function keyAlters(fifths) {
+  const a = [0, 0, 0, 0, 0, 0, 0];
+  const order = fifths > 0 ? [3, 0, 4, 1, 5, 2, 6] : [6, 2, 5, 1, 4, 0, 3];
+  for (const s of order.slice(0, Math.abs(fifths))) a[s] = fifths > 0 ? 1 : -1;
+  return a;
+}
+
+/** 這個小節開始時（含這小節的 attributes）的拍號、調號、譜號 */
+function stateAt(m) {
+  let div = 1, beats = 4, bt = 4, fifths = 0;
+  const clefs = {};
+  for (const x of measures(m.parentNode)) {
+    for (const a of kids(x, "attributes")) {
+      if (text(a, "divisions")) div = Number(text(a, "divisions"));
+      const k = child(a, "key");
+      if (k && text(k, "fifths") != null) fifths = Number(text(k, "fifths"));
+      const t = child(a, "time");
+      if (t && text(t, "beats")) { beats = text(t, "beats").split("+").reduce((s, v) => s + Number(v), 0); bt = Number(text(t, "beat-type")); }
+      for (const c of kids(a, "clef")) clefs[c.getAttribute("number") || "1"] = [text(c, "sign"), Number(text(c, "line") || 0), Number(text(c, "clef-octave-change") || 0)];
+    }
+    if (x === m) break;
+  }
+  return { div, beats, bt, fifths, clefs, len: div * 4 * beats / bt, unit: div * 4 / bt };
+}
+
+/** 小節裡每個音的起拍點（單位是 divisions），照檔案順序 */
+function timeline(m) {
+  let pos = 0, onset = 0, k = 0;
+  const out = [];
+  for (const el of m.children) {
+    if (el.tagName === "backup") pos -= num(el, "duration");
+    else if (el.tagName === "forward") pos += num(el, "duration");
+    else if (el.tagName === "note") {
+      const grace = !!child(el, "grace"), chord = !!child(el, "chord");
+      if (!chord) onset = pos;
+      const dur = grace ? 0 : num(el, "duration");
+      if (!chord && !grace) pos += dur;
+      out.push({ el, onset, dur, chord, grace, k: k++, rest: isRest(el), staff: staffOf(el), voice: voiceOf(el) });
+    }
+  }
+  return out;
+}
+function byTime(m) { return timeline(m).sort((a, b) => a.onset - b.onset || a.k - b.k); }
+
+function voices(m) {
+  const map = new Map();
+  for (const it of timeline(m)) {
+    if (it.chord) continue;
+    const key = it.staff + "|" + it.voice;
+    if (!map.has(key)) map.set(key, { staff: it.staff, items: [] });
+    map.get(key).items.push(it);
+  }
+  for (const v of map.values()) {
+    v.items.sort((a, b) => a.onset - b.onset || a.k - b.k);
+    const real = v.items.filter(x => !x.grace);
+    v.restOnly = v.items.every(x => x.rest || x.grace);
+    v.end = real.length ? real[real.length - 1].onset + real[real.length - 1].dur : null;
+    v.first = real.length ? real[0].onset : null;
+  }
+  return map;
+}
+
+/** 找出拍子不對的行（跟 dual.py 的 odd_bars 同一套）和電腦沒把握的行 */
+function analyze() {
+  const ps = parts();
+  const info = { parts: [], bad: new Map(), unsure: new Set() };
+  let base = 0;
+  for (const p of ps) {
+    const first = measures(p)[0];
+    const stv = first ? first.querySelector("attributes > staves") : null;
+    const staves = stv ? Number(stv.textContent) : 1;
+    info.parts.push({ staves, base, single: staves === 1 });
+    base += staves;
+  }
+  const singles = info.parts.filter(x => x.single).length;
+  let k = 0;
+  for (const x of info.parts) if (x.single) x.no = ++k;
+  info.singles = singles;
+  const nM = Math.max(0, ...ps.map(p => measures(p).length));
+  for (let i = 0; i < nM; i++) {
+    const per = ps.map(p => { const m = measures(p)[i]; return m ? { m, vs: voices(m), st: stateAt(m) } : null; });
+    const ends = new Set();
+    for (const x of per) if (x) for (const v of x.vs.values()) if (!v.restOnly && v.end != null) ends.add(v.end);
+    per.forEach((x, pi) => {
+      if (!x) return;
+      const L = x.st.len;
+      for (const n of kids(x.m, "note")) if (n.getAttribute("color") === RED) info.unsure.add(`${pi}:${staffOf(n)}:${i}`);
+      if (ends.size === 1 && [...ends][0] !== L) return;  // 弱起小節
+      const byStaff = new Map();
+      for (const v of x.vs.values()) {
+        if (v.restOnly || v.end == null) continue;
+        if (!byStaff.has(v.staff)) byStaff.set(v.staff, []);
+        byStaff.get(v.staff).push(v);
+      }
+      for (const [st, list] of byStaff) {
+        const max = Math.max(...list.map(v => v.end));
+        // 這一行所有聲部（含休止符）合起來要從頭排到尾；辨識常把同一手前後兩個和弦分在不同聲部
+        const segs = [];
+        for (const v of x.vs.values()) if (v.staff === st) for (const it of v.items) if (!it.grace) segs.push([it.onset, it.onset + it.dur]);
+        segs.sort((a, b) => a[0] - b[0]);
+        let reach = 0, gap = false;
+        for (const [a, b] of segs) {
+          if (a > reach) { gap = true; break; }
+          reach = Math.max(reach, b);
+        }
+        if (max !== L || gap) info.bad.set(`${pi}:${st}:${i}`, { max, L, unit: x.st.unit });
+      }
+    });
+  }
+  S.info = info;
+}
+
+function beatsText(x, unit) { const b = Math.round(x / unit * 100) / 100; return String(b); }
+
+// ---- 打開、畫、存 ----
+
+function parse(t) {
+  const d = new DOMParser().parseFromString(t, "application/xml");
+  if (d.getElementsByTagName("parsererror").length || d.documentElement.tagName !== "score-partwise") return null;
+  return d;
+}
+
+/** xmls：原調譜（一份譜認成好幾首時一首一個）；meta：曲名、移幾個半音、做譜的設定、鑰匙 */
+function openScore(xmls, meta) {
+  const docs = xmls.map(parse).filter(d => d);
+  if (!docs.length) { say("讀不出這份譜，請洽負責的同工。"); return; }
+  const when = localStorage.getItem("edit.time." + meta.key);
+  if (when) {
+    if (confirm(`這份譜上次改到一半（${when}）。\n\n按「確定」接著上次的改，\n按「取消」從頭開始。`)) {
+      docs.forEach((d, i) => { const t = localStorage.getItem(`edit.draft.${meta.key}.${i}`); const p = t && parse(t); if (p) docs[i] = p; });
+    } else {
+      localStorage.removeItem("edit.time." + meta.key);
+      docs.forEach((d, i) => localStorage.removeItem(`edit.draft.${meta.key}.${i}`));
+    }
+  }
+  S.meta = meta; S.docs = docs; S.doc = null;
+  $("name").textContent = meta.title;
+  document.title = meta.title + "：改錯音";
+  const sel = $("piece");
+  sel.textContent = "";
+  docs.forEach((d, i) => sel.add(new Option(`第 ${i + 1} 首（共 ${docs.length} 首）`, String(i))));
+  sel.hidden = docs.length < 2;
+  for (const b of ["next", "smaller", "bigger", "make"]) $(b).disabled = false;
+  showPiece(0);
+}
+
+$("piece").onchange = () => showPiece(Number($("piece").value));
+
+/** 換看第幾首（只有一首就是那一首） */
+function showPiece(i) {
+  if (S.doc) S.docs[S.cur] = S.doc;
+  S.cur = i; S.doc = S.docs[i]; S.undo = []; S.sel = null;
+  $("piece").value = String(i);
+  let k = 0;
+  for (const n of S.doc.getElementsByTagName("note")) n.setAttribute("id", "n" + (++k));
+  S.nextId = k;
+  parts().forEach((p, pi) => measures(p).forEach((m, mi) => m.setAttribute("id", `p${pi}m${mi}`)));
+  closePanel();
+  analyze();
+  render();
+  $("score").scrollTop = 0;
+}
+
+function serialize(keepRed = true, doc = S.doc) {
+  let x = new XMLSerializer().serializeToString(doc);
+  if (!keepRed) x = x.split(` color="${RED}"`).join("");
+  return x.startsWith("<?xml") ? x : '<?xml version="1.0" encoding="UTF-8"?>\n' + x;
+}
+
+function render() {
+  const box = $("score");
+  S.width = box.clientWidth;
+  $("busy").hidden = false;
+  S.tk.setOptions({ scale: S.scale, pageWidth: Math.max(500, Math.round(S.width * 100 / S.scale)), pageHeight: 60000,
+    adjustPageHeight: true, breaks: "auto", pageMarginLeft: 40, pageMarginRight: 40, pageMarginTop: 40, pageMarginBottom: 160,
+    header: "none", footer: "none", systemDivider: "none", mnumInterval: 1, condense: "auto", condenseFirstPage: true, svgAdditionalAttribute: ["staff@n"] });
+  S.tk.loadData(serialize(false));
+  S.tk.loadData(S.tk.getMEI().replace("<scoreDef ", '<scoreDef optimize="true" '));  // 整行都是休止符的譜表不畫，跟印出來的一樣
+  let html = "";
+  for (let p = 1; p <= S.tk.getPageCount(); p++) html += S.tk.renderToSVG(p);
+  const top = box.scrollTop;
+  box.innerHTML = html;
+  box.scrollTop = top;
+  shadeProblems();
+  markSel();
+  $("busy").hidden = true;
+  updateTop();
+}
+
+function svgStaff(pi, st, mi) {
+  const mg = document.querySelectorAll("#score g.measure")[mi];
+  if (!mg) return null;
+  const n = S.info.parts[pi].base + Number(st);
+  return [...mg.children].find(c => c.classList.contains("staff") && c.dataset.n === String(n)) || null;
+}
+
+function shadeProblems() {
+  const paint = (key, cls) => {
+    const [pi, st, mi] = key.split(":");
+    const g = svgStaff(Number(pi), st, Number(mi));
+    if (!g) return;
+    const b = g.getBBox(), pad = b.height * 0.06;
+    const r = document.createElementNS(NS, "rect");
+    r.setAttribute("x", b.x - pad); r.setAttribute("y", b.y - pad);
+    r.setAttribute("width", b.width + 2 * pad); r.setAttribute("height", b.height + 2 * pad);
+    r.setAttribute("class", cls);
+    g.insertBefore(r, g.firstChild);
+  };
+  for (const key of S.info.unsure) if (!S.info.bad.has(key)) paint(key, "shade-unsure");
+  for (const key of S.info.bad.keys()) paint(key, "shade-bad");
+}
+
+function problems() {
+  const keys = new Set([...S.info.bad.keys(), ...S.info.unsure]);
+  return [...keys].map(k => k.split(":").map(Number)).sort((a, b) => a[2] - b[2] || a[0] - b[0] || a[1] - b[1]);
+}
+
+function updateTop() {
+  $("undo").disabled = !S.undo.length;
+  if (S.info) $("next").textContent = `下一個要看的（${problems().length}）▶`;
+}
+
+function saveDraft() {
+  try {
+    localStorage.setItem(`edit.draft.${S.meta.key}.${S.cur}`, serialize());
+    localStorage.setItem("edit.time." + S.meta.key, new Date().toLocaleString("zh-TW", { hour12: false }));
+  } catch (e) { /* 存不下就算了，做新的譜還是能用 */ }
+}
+
+// ---- 做新的譜：全部在瀏覽器裡做（Python 的部分在 edit-worker.js），不經過維護的電腦 ----
+let worker = null;
+const jobs = {};
+let jobNo = 0;
+function work(msg) {
+  if (!worker) {
+    worker = new Worker("edit-worker.js");
+    worker.onmessage = e => {
+      const m = e.data;
+      if (m.type === "stage") { busy(m.text); return; }
+      if (m.type === "log") { console.log(m.text); return; }
+      const job = jobs[m.id];
+      if (!job) return;
+      delete jobs[m.id];
+      if (m.type === "done") job.resolve(m.result);
+      else job.reject(new Error(m.text));
+    };
+  }
+  return new Promise((resolve, reject) => {
+    const id = ++jobNo;
+    jobs[id] = { resolve, reject };
+    worker.postMessage(Object.assign({ id }, msg));
+  });
+}
+function busy(t) { $("busy").textContent = t; $("busy").hidden = false; }
+
+/** 排版：跟維護的電腦一樣分兩次載入（第二次整行都是休止符的譜表不畫），每次用新的 Verovio */
+function engrave(xml, opt) {
+  const t1 = new S.Toolkit(S.mod);
+  t1.setOptions(opt.first);
+  const mei = t1.loadData(xml) ? t1.getMEI().replace("<scoreDef ", '<scoreDef optimize="true" ') : "";
+  t1.destroy();
+  if (!mei) return [];
+  const t2 = new S.Toolkit(S.mod);
+  t2.setOptions(opt.render);
+  const svgs = [];
+  if (t2.loadData(mei)) for (let p = 1; p <= t2.getPageCount(); p++) svgs.push(t2.renderToSVG(p));
+  t2.destroy();
+  return svgs;
+}
+
+let made = null;
+$("make").onclick = async () => {
+  if (S.making || !S.doc) return;
+  S.making = true;
+  $("make").disabled = true;
+  closePanel();
+  try {
+    S.docs[S.cur] = S.doc;
+    const opt = await work({ cmd: "options" });
+    busy("換調中……");
+    const prepared = await work({ cmd: "prepare", xmls: S.docs.map(d => serialize(false, d)), semis: S.meta.semis });
+    busy("排版中……");
+    await new Promise(r => setTimeout(r, 30));  // 讓「排版中」先顯示出來
+    const pieces = [];
+    for (const xml of prepared) {
+      const svgs = engrave(xml, opt);
+      if (svgs.length) pieces.push({ xml, svgs });
+    }
+    if (!pieces.length) { alert("換調之後排不出譜，請洽負責的同工。"); return; }
+    busy("寫簡譜中……");
+    const m = S.meta;
+    const r = await work({ cmd: "build", pieces, title: m.title, semis: m.semis, size: m.size, blank: m.blank, chart: m.chart,
+      letters: m.letters, color: m.color });
+    if (!r.bytes) { alert("做不出新的譜，請洽負責的同工。"); return; }
+    showMade(r);
+  } catch (e) {
+    console.error(e);
+    alert("做新的譜時出錯了，請再按一次「做新的譜」。還是不行，請洽負責的同工。");
+  } finally {
+    S.making = false;
+    $("make").disabled = false;
+    $("busy").hidden = true;
+  }
+};
+
+function showMade(r) {
+  const name = `${S.meta.title}-${SEMI_NAME[String(S.meta.semis)] || "移調"}-簡譜.pdf`;
+  if (made) URL.revokeObjectURL(made.url);
+  const file = new File([r.bytes], name, { type: "application/pdf" });
+  made = { file, url: URL.createObjectURL(file) };
+  let text = `新的譜做好了：${r.summary.pages} 頁、${r.summary.numbers} 個數字。`;
+  if (!r.summary.numbers) text = `新的譜做好了：${r.summary.pages} 頁（這份譜沒有人聲的行，沒有標簡譜）。`;
+  for (const k of r.summary.key_changes || []) text += `\n第 ${k.at} 小節轉調（${k.from_key} → ${k.to_key}）。`;
+  $("made-text").textContent = text;
+  $("made-dl").href = made.url;
+  $("made-dl").download = name;
+  const touch = matchMedia("(pointer: coarse)").matches;  // 手機、平板才分享（傳到 LINE），電腦下載就好
+  $("made-share").hidden = !(touch && navigator.canShare && navigator.canShare({ files: [file] }));
+  $("made").showModal();
+}
+$("made-share").onclick = async () => {
+  try { await navigator.share({ files: [made.file], title: made.file.name }); }
+  catch (e) { if (e.name !== "AbortError") alert("分享不了，請改按「下載新的譜」。"); }
+};
+$("made-close").onclick = () => $("made").close();
+
+function toast(t) { const x = $("toast"); x.textContent = t; x.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { x.hidden = true; }, 2500); }
+
+$("smaller").onclick = () => zoom(-1);
+$("bigger").onclick = () => zoom(1);
+function zoom(d) {
+  let i = SCALES.indexOf(S.scale);
+  if (i < 0) i = SCALES.indexOf(50);
+  S.scale = SCALES[Math.max(0, Math.min(SCALES.length - 1, i + d))];
+  localStorage.setItem("edit.scale", S.scale);
+  render();
+  if (S.sel) document.getElementById(S.sel)?.scrollIntoView({ block: "center" });
+}
+
+let resizeT = 0;
+window.addEventListener("resize", () => {
+  fitTop();
+  clearTimeout(resizeT);
+  resizeT = setTimeout(() => { if (S.doc && Math.abs($("score").clientWidth - S.width) > 30) render(); }, 300);
+});
+function fitTop() { document.documentElement.style.setProperty("--top", $("top").offsetHeight + "px"); }
+fitTop();
+
+// ---- 選音 ----
+$("score").addEventListener("click", e => {
+  if (!S.doc) return;
+  let best = null, bd = 1e9;
+  for (const g of $("score").querySelectorAll("g.note, g.rest, g.mRest")) {
+    const head = g.querySelector(":scope > .notehead") || g;
+    const r = head.getBoundingClientRect();
+    if (!r.width && !r.height) continue;
+    const d = Math.hypot(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY);
+    if (d < bd) { bd = d; best = g; }
+  }
+  if (best && bd < 45 && noteEl(best.id)) select(best.id);
+});
+
+function markSel() {
+  for (const g of $("score").querySelectorAll("g.sel")) g.classList.remove("sel");
+  for (const c of $("score").querySelectorAll(".selring")) c.remove();
+  const g = S.sel && document.getElementById(S.sel);
+  if (!g) return;
+  g.classList.add("sel");
+  const head = g.querySelector(":scope > .notehead") || g;
+  const b = head.getBBox();
+  const c = document.createElementNS(NS, "circle");  // 選到的音後面墊一個淡藍色圓，和弦裡的音也看得出是哪一個
+  c.setAttribute("cx", b.x + b.width / 2);
+  c.setAttribute("cy", b.y + b.height / 2);
+  c.setAttribute("r", Math.max(b.width, b.height) * 1.1);
+  c.setAttribute("class", "selring");
+  g.parentNode.insertBefore(c, g);
+}
+
+function select(id, scroll = true) {
+  S.sel = id;
+  markSel();
+  openPanel();
+  if (scroll) document.getElementById(id)?.scrollIntoView({ block: "nearest" });
+}
+
+function openPanel() {
+  $("panel").hidden = false;
+  updatePanel();
+  document.documentElement.style.setProperty("--panel", $("panel").offsetHeight + "px");
+}
+function closePanel() {
+  S.sel = null;
+  markSel();
+  $("panel").hidden = true;
+  document.documentElement.style.setProperty("--panel", "0px");
+}
+$("close").onclick = closePanel;
+
+function staffName(pi, st) {
+  const p = S.info.parts[pi];
+  if (p.staves === 2) return (S.info.singles ? "鋼琴" : "") + (st === "1" ? "右手" : "左手");
+  if (p.single) return S.info.singles > 1 ? `人聲第 ${p.no} 行` : "人聲";
+  return `第 ${p.base + Number(st)} 行`;
+}
+
+function updatePanel() {
+  const n = noteEl(S.sel);
+  if (!n) return;
+  const m = n.parentNode, { pi, mi } = where(m), st = staffOf(n);
+  $("where").textContent = `第 ${m.getAttribute("number") || mi + 1} 小節・${staffName(pi, st)}`;
+  const t = text(n, "type"), dots = kids(n, "dot").length;
+  $("what").textContent = isRest(n) ? "休止符" : "";
+  const bad = S.info.bad.get(`${pi}:${st}:${mi}`), bt = $("beats");
+  if (bad) {
+    const { max, L, unit } = bad;
+    bt.textContent = max > L ? `這行 ${beatsText(max, unit)} 拍，應該 ${beatsText(L, unit)} 拍（多了 ${beatsText(max - L, unit)} 拍）`
+      : max < L ? `這行 ${beatsText(max, unit)} 拍，應該 ${beatsText(L, unit)} 拍（少了 ${beatsText(L - max, unit)} 拍）`
+      : "這行中間有空的拍子";
+    bt.className = "bad";
+  } else {
+    bt.textContent = S.info.unsure.has(`${pi}:${st}:${mi}`) ? "拍子對，但電腦沒把握，請對一下原譜" : "這行拍子對 ✓";
+    bt.className = S.info.unsure.has(`${pi}:${st}:${mi}`) ? "" : "good";
+  }
+  for (const b of document.querySelectorAll("[data-type]")) b.classList.toggle("on", b.dataset.type === t);
+  $("dot").classList.toggle("on", dots > 0);
+  for (const b of document.querySelectorAll("[data-alter], #up, #down")) b.disabled = false;
+  for (const b of document.querySelectorAll("[data-alter], #chordAdd")) b.disabled = isRest(n);
+  $("ok").hidden = ![...S.info.unsure].some(k => k.endsWith(":" + mi));
+}
+
+// ---- 改譜 ----
+/** 每個改動都走這裡：記下改之前的樣子（復原用）和每個音的起拍點；改完重排拍子、重算臨時記號，再重畫 */
+function edit(fn) {
+  const n = noteEl(S.sel);
+  if (!n) return;
+  const before = serialize();
+  const m = n.parentNode;
+  const ctx = S.ctx = { m, old: new Map(timeline(m).map(it => [it.el, it.onset])), k: 1, at: 0, delta: 0, key: "", placed: new Map() };
+  const res = fn(n, ctx);
+  S.ctx = null;
+  if (res === false) { S.beam = null; if (ctx.k !== 1) S.doc = parse(before); return; }
+  retime(m, ctx);
+  if (S.beam && S.beam.parentNode) rebeam(S.beam);  // 符槓要等拍子排好才連得對
+  S.beam = null;
+  fixAccidentals(m);
+  S.undo.push(before);
+  if (S.undo.length > 80) S.undo.shift();
+  if (res !== undefined) S.sel = res;
+  afterChange();
+}
+
+function afterChange() {
+  analyze();
+  render();
+  saveDraft();
+  if (S.sel && noteEl(S.sel)) { markSel(); updatePanel(); document.documentElement.style.setProperty("--panel", $("panel").offsetHeight + "px"); }
+  else closePanel();
+}
+
+$("undo").onclick = () => {
+  const x = S.undo.pop();
+  if (!x) return;
+  S.doc = parse(x);
+  afterChange();
+};
+
+function keyOf(el) { return staffOf(el) + "|" + voiceOf(el); }
+function durOf(el) { return child(el, "grace") ? 0 : num(el, "duration"); }
+function onsetOf(n) { return S.ctx.old.get(group(n)[0]); }
+
+/** 一個音變長、變短、加音、刪休止符之後，後面的音要不要跟著移：
+ *  變長：同一個聲部後面本來就空著的拍子先補掉，不夠才往後推
+ *  變短：同一個聲部後面緊接著的音一起往前；別的聲部（含另一手）後面剛好空著一樣長，也一起往前（辨識把後面的音一起往後推了） */
+function retime(m, ctx) {
+  const heads = [...m.children].filter(el => el.tagName === "note" && !child(el, "chord"));
+  const on = new Map();
+  for (const el of heads) on.set(el, ctx.placed.has(el) ? ctx.placed.get(el) : ctx.old.has(el) ? ctx.old.get(el) * ctx.k : undefined);
+  if (ctx.delta) {
+    const at = ctx.at * ctx.k, shift = new Set();
+    const movable = el => !ctx.placed.has(el) && on.get(el) !== undefined && on.get(el) >= at;
+    const same = heads.filter(el => keyOf(el) === ctx.key && movable(el));
+    const nx = same.length ? Math.min(...same.map(el => on.get(el))) : null;
+    let d = ctx.delta;
+    if (d > 0) d = nx === null ? 0 : Math.max(0, d - (nx - at));
+    else if (nx !== null && nx !== at) d = 0;
+    for (const el of same) shift.add(el);
+    if (d < 0) {
+      const byVoice = new Map();
+      for (const el of heads) {
+        if (keyOf(el) === ctx.key || ctx.placed.has(el) || on.get(el) === undefined) continue;
+        if (!byVoice.has(keyOf(el))) byVoice.set(keyOf(el), []);
+        byVoice.get(keyOf(el)).push(el);
+      }
+      for (const list of byVoice.values()) {
+        const later = list.filter(movable);
+        if (!later.length) continue;
+        const first = Math.min(...later.map(el => on.get(el)));
+        const prevEnd = Math.max(0, ...list.filter(el => on.get(el) < first).map(el => on.get(el) + durOf(el)));
+        if (first - prevEnd >= -d) for (const el of later) shift.add(el);
+      }
+    }
+    for (const el of shift) on.set(el, on.get(el) + d);
+  }
+  reflow(m, on);
+}
+
+/** 照每個音的起拍點重寫小節裡的倒退（backup）、前進（forward）；譜號、記號跟著後面那個音 */
+function reflow(m, on) {
+  for (const el of [...m.children]) if (el.tagName === "backup" || el.tagName === "forward") el.remove();
+  let pos = 0, anchor = null;
+  for (const el of [...m.children]) {
+    if (el.tagName !== "note") { if (!anchor) anchor = el; continue; }
+    if (!child(el, "chord")) {
+      const t = on.has(el) && on.get(el) !== undefined ? on.get(el) : pos;
+      if (t !== pos) {
+        const mv = make(t > pos ? "forward" : "backup");
+        mv.append(make("duration", Math.abs(t - pos)));
+        if (t > pos) mv.append(make("voice", voiceOf(el)), make("staff", staffOf(el)));
+        m.insertBefore(mv, anchor || el);
+        pos = t;
+      }
+      pos += durOf(el);
+    }
+    anchor = null;
+  }
+}
+
+/** 臨時記號照調號和前面的音重新算（跟 trial.py 的 transpose_xml 同一套） */
+function fixAccidentals(m) {
+  const base = keyAlters(stateAt(m).fifths);
+  const state = new Map();
+  for (const it of byTime(m)) {
+    const p = child(it.el, "pitch");
+    if (!p) continue;
+    const step = STEPS.indexOf(text(p, "step")), oct = num(p, "octave"), alter = Math.trunc(Number(text(p, "alter") || 0));
+    for (const a of kids(it.el, "accidental")) a.remove();
+    const key = it.staff + "|" + step + "|" + oct;
+    const now = state.has(key) ? state.get(key) : base[step];
+    const tied = kids(it.el, "tie").some(t => t.getAttribute("type") === "stop");
+    if (alter !== now && !tied) place(it.el, make("accidental", ACC[alter] || "natural"));
+    if (!tied) state.set(key, alter);
+  }
+}
+
+/** 這個音前面（同一行、同一個音）最後是升還是降；都沒有就照調號 */
+function alterAt(n, step, oct) {
+  const m = n.parentNode;
+  let now = keyAlters(stateAt(m).fifths)[step];
+  for (const it of byTime(m)) {
+    if (it.el === n) break;
+    const p = child(it.el, "pitch");
+    if (!p || it.staff !== staffOf(n)) continue;
+    const tied = kids(it.el, "tie").some(t => t.getAttribute("type") === "stop");
+    if (STEPS.indexOf(text(p, "step")) === step && num(p, "octave") === oct && !tied) now = Math.trunc(Number(text(p, "alter") || 0));
+  }
+  return now;
+}
+
+function setPitch(n, step, oct, alter) {
+  const p = child(n, "pitch");
+  child(p, "step").textContent = STEPS[step];
+  child(p, "octave").textContent = String(oct);
+  let a = child(p, "alter");
+  if (alter) {
+    if (!a) { a = make("alter"); p.insertBefore(a, child(p, "octave")); }
+    a.textContent = String(alter);
+  } else if (a) a.remove();
+}
+function pitchIdx(n) { const p = child(n, "pitch"); return num(p, "octave") * 7 + STEPS.indexOf(text(p, "step")); }
+
+function dropTies(n) {
+  for (const t of kids(n, "tie")) t.remove();
+  for (const nt of kids(n, "notations")) {
+    for (const t of kids(nt, "tied")) t.remove();
+    if (!nt.children.length) nt.remove();
+  }
+}
+function strip(n, tags) { for (const t of tags) for (const e of kids(n, t)) e.remove(); }
+
+/** 和弦：第一個音加上後面帶 <chord/> 的音 */
+function group(n) {
+  const prevNote = x => { let y = x.previousElementSibling; while (y && y.tagName !== "note") y = y.previousElementSibling; return y; };
+  let h = n;
+  while (child(h, "chord")) { const p = prevNote(h); if (!p) break; h = p; }
+  const g = [h];
+  let x = h.nextElementSibling;
+  while (x && x.tagName === "note" && child(x, "chord")) { g.push(x); x = x.nextElementSibling; }
+  return g;
+}
+
+function qOf(n) { return num(n, "duration") / stateAt(n.parentNode).div; }
+function typeOf(q) {
+  for (const [t, v] of Object.entries(TYPE_Q)) {
+    if (Math.abs(q - v) < 1e-9) return [t, 0];
+    if (Math.abs(q - v * 1.5) < 1e-9) return [t, 1];
+  }
+  return null;
+}
+
+/** 整個聲部的 divisions 放大 k 倍（要寫的長度除不盡時） */
+function scalePart(p, k) {
+  for (const d of p.getElementsByTagName("divisions")) d.textContent = String(Number(d.textContent) * k);
+  for (const tag of ["duration", "offset"]) for (const d of p.getElementsByTagName(tag)) d.textContent = String(Math.round(Number(d.textContent) * k));
+  if (S.ctx) S.ctx.k *= k;
+}
+
+/** 把一組音（和弦）設成某種音符（加附點），回傳長度改了多少 */
+function setDur(g, t, dots) {
+  const head = g[0], m = head.parentNode;
+  const tm = child(head, "time-modification");
+  const ratio = tm ? num(tm, "normal-notes") / num(tm, "actual-notes") : 1;
+  const q = TYPE_Q[t] * (dots ? 1.5 : 1);
+  let d = stateAt(m).div * q * ratio;
+  if (Math.abs(d - Math.round(d)) > 1e-9) {
+    const k = [2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64].find(f => Math.abs(d * f - Math.round(d * f)) < 1e-9) || 64;
+    scalePart(m.parentNode, k);
+    d *= k;
+  }
+  const old = durOf(head);
+  for (const x of g) {
+    if (!child(x, "grace")) setText(x, "duration", Math.round(d));
+    setText(x, "type", t);
+    strip(x, ["dot"]);
+    for (let i = 0; i < dots; i++) place(x, make("dot"));
+    const r = child(x, "rest");
+    if (r) r.removeAttribute("measure");
+  }
+  return durOf(head) - old;
+}
+
+/** 改長短：記下從哪裡開始、後面要移多少 */
+function changeDur(n, ctx, t, dots) {
+  const g = group(n), head = g[0];
+  const oldDur = durOf(head), start = onsetOf(head);
+  const delta = setDur(g, t, dots);
+  ctx.at = start + oldDur;
+  ctx.delta = delta;
+  ctx.key = keyOf(head);
+}
+
+/** 八分音符以下照拍子重新連符槓（只動這一行這一個聲部） */
+function rebeam(n) {
+  const m = n.parentNode, st = stateAt(m), staff = staffOf(n), voice = voiceOf(n);
+  const beat = st.bt === 8 && st.beats % 3 === 0 ? st.div * 1.5 : Math.min(st.div, st.unit);
+  const items = timeline(m).filter(it => it.staff === staff && it.voice === voice && !it.grace);
+  for (const it of items) strip(it.el, ["beam"]);
+  const heads = items.filter(it => !it.chord).sort((a, b) => a.onset - b.onset);
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) run.forEach((it, i) => {
+      const b = make("beam", i === 0 ? "begin" : i === run.length - 1 ? "end" : "continue");
+      b.setAttribute("number", "1");
+      place(it.el, b);
+    });
+    run = [];
+  };
+  for (const it of heads) {
+    const t = text(it.el, "type");
+    const short = !it.rest && t && TYPE_Q[t] <= 0.5;
+    if (!short) { flush(); continue; }
+    const prev = run[run.length - 1];
+    if (prev && (Math.floor(it.onset / beat) !== Math.floor(prev.onset / beat) || prev.onset + prev.dur !== it.onset)) flush();
+    run.push(it);
+  }
+  flush();
+}
+
+function middleLine(clef) {
+  const [sign, line, oc] = clef || ["G", 2, 0];
+  const ref = sign === "F" ? 3 * 7 + 3 : sign === "C" ? 4 * 7 : 4 * 7 + 4;  // F3、C4、G4
+  const idx = ref + 2 * (3 - (line || (sign === "F" ? 4 : sign === "C" ? 3 : 2))) + 7 * (oc || 0);
+  return [((idx % 7) + 7) % 7, Math.floor(idx / 7)];
+}
+
+function restToNote(n) {
+  const r = child(n, "rest");
+  let step, oct;
+  if (text(r, "display-step") && text(r, "display-octave")) { step = STEPS.indexOf(text(r, "display-step")); oct = num(r, "display-octave"); }
+  else [step, oct] = middleLine(stateAt(n.parentNode).clefs[staffOf(n)]);
+  if (!text(n, "type")) {
+    const tt = typeOf(qOf(n));
+    if (!tt) { alert("這個休止符太長，請先按「分成兩個」"); return false; }
+    setDur([n], tt[0], tt[1]);
+  }
+  r.remove();
+  const p = make("pitch");
+  p.append(make("step", STEPS[step]), make("octave", oct));
+  place(n, p);
+  n.removeAttribute("print-object");
+  setPitch(n, step, oct, alterAt(n, step, oct));
+  S.beam = n;
+}
+
+function cmdStep(d) {
+  edit(n => {
+    if (isRest(n)) return restToNote(n);
+    const idx = pitchIdx(n) + d, step = ((idx % 7) + 7) % 7, oct = Math.floor(idx / 7);
+    setPitch(n, step, oct, alterAt(n, step, oct));
+    dropTies(n);
+  });
+}
+$("up").onclick = () => cmdStep(1);
+$("down").onclick = () => cmdStep(-1);
+
+for (const b of document.querySelectorAll("[data-alter]")) b.onclick = () => edit(n => {
+  if (isRest(n)) return false;
+  const p = child(n, "pitch");
+  setPitch(n, STEPS.indexOf(text(p, "step")), num(p, "octave"), Number(b.dataset.alter));
+});
+
+for (const b of document.querySelectorAll("[data-type]")) b.onclick = () => edit((n, ctx) => {
+  changeDur(n, ctx, b.dataset.type, 0);
+  S.beam = n;
+});
+
+$("dot").onclick = () => edit((n, ctx) => {
+  const head = group(n)[0];
+  let t = text(head, "type");
+  if (!t) { const tt = typeOf(qOf(head)); if (!tt) return false; t = tt[0]; }
+  changeDur(n, ctx, t, kids(head, "dot").length ? 0 : 1);
+  S.beam = n;
+});
+
+$("del").onclick = () => edit((n, ctx) => {
+  const g = group(n);
+  if (g.length > 1) {
+    const keep = n === g[0] ? g[1] : g[0];
+    if (n === g[0]) child(g[1], "chord").remove();
+    n.remove();
+    return keep.getAttribute("id");
+  }
+  if (isRest(n)) {
+    const sib = timeline(n.parentNode).filter(it => !it.chord && keyOf(it.el) === keyOf(n)).map(it => it.el);
+    const i = sib.indexOf(n), next = sib[i + 1] || sib[i - 1] || null;
+    ctx.at = onsetOf(n) + durOf(n);
+    ctx.delta = -durOf(n);
+    ctx.key = keyOf(n);
+    if (next) S.beam = next;
+    n.remove();
+    return next ? next.getAttribute("id") : null;
+  }
+  strip(n, ["pitch", "tie", "accidental", "stem", "notehead", "beam", "notations", "lyric"]);
+  place(n, make("rest"));
+  S.beam = n;
+});
+
+$("chordAdd").onclick = () => edit(n => {
+  if (isRest(n)) return false;
+  const g = group(n), head = g[0];
+  const idx = pitchIdx(n) + 2, step = idx % 7, oct = Math.floor(idx / 7);
+  const x = make("note");
+  x.setAttribute("id", newId());
+  const p = make("pitch");
+  p.append(make("step", STEPS[step]), make("octave", oct));
+  x.append(make("chord"), p);
+  if (child(head, "duration")) x.append(make("duration", text(head, "duration")));
+  x.append(make("voice", voiceOf(head)));
+  if (text(head, "type")) x.append(make("type", text(head, "type")));
+  for (let i = 0; i < kids(head, "dot").length; i++) x.append(make("dot"));
+  const tm = child(head, "time-modification");
+  if (tm) x.append(tm.cloneNode(true));
+  if (child(head, "staff")) x.append(make("staff", staffOf(head)));
+  g[g.length - 1].after(x);
+  setPitch(x, step, oct, alterAt(x, step, oct));
+  return x.getAttribute("id");
+});
+
+function copyNote(x) {
+  const c = x.cloneNode(true);
+  c.setAttribute("id", newId());
+  c.removeAttribute("color");
+  strip(c, ["tie", "beam", "notations", "lyric", "accidental"]);
+  return c;
+}
+
+$("addAfter").onclick = () => edit((n, ctx) => {
+  const g = group(n), head = g[0];
+  const c = copyNote(n);
+  strip(c, ["chord", "grace", "cue"]);
+  for (const tag of ["grace", "cue"]) if (child(head, tag)) place(c, child(head, tag).cloneNode(true));
+  const r = child(c, "rest");
+  if (r && r.getAttribute("measure") === "yes") return false;
+  if (child(head, "duration")) setText(c, "duration", text(head, "duration"));
+  g[g.length - 1].after(c);
+  const start = onsetOf(head), d = durOf(c);
+  ctx.placed.set(c, (start + durOf(head)) * ctx.k);
+  ctx.at = start + durOf(head);
+  ctx.delta = d;
+  ctx.key = keyOf(head);
+  S.beam = c;
+  return c.getAttribute("id");
+});
+
+$("split").onclick = () => edit((n, ctx) => {
+  const g = group(n), head = g[0];
+  if (child(head, "grace")) return false;
+  const t = text(head, "type"), dots = kids(head, "dot").length;
+  let a, b;
+  if (t && dots === 1) { a = [t, 0]; b = typeOf(TYPE_Q[t] / 2); }
+  else a = b = typeOf((t && !dots ? TYPE_Q[t] : qOf(head)) / 2);
+  if (!a || !b || TYPE_Q[b[0]] < 0.0625) { alert("這個音不能再分了"); return false; }
+  const start = onsetOf(head);
+  for (const x of g) dropTies(x);
+  setDur(g, a[0], a[1]);
+  const copies = g.map(copyNote);
+  let last = g[g.length - 1];
+  for (const c of copies) { last.after(c); last = c; }
+  setDur(copies, b[0], b[1]);
+  ctx.placed.set(copies[0], start * ctx.k + durOf(head));
+  S.beam = head;
+});
+
+$("ok").onclick = () => edit(n => {
+  const { mi } = where(n.parentNode);
+  let any = false;
+  for (const p of parts()) {
+    const m = measures(p)[mi];
+    if (m) for (const x of kids(m, "note")) if (x.getAttribute("color")) { x.removeAttribute("color"); any = true; }
+  }
+  return any ? undefined : false;
+});
+
+// ---- 移動 ----
+function step(d) {
+  const g = document.getElementById(S.sel);
+  if (!g) return;
+  const n = g.closest("g.staff").dataset.n;
+  const all = [];
+  for (const s of $("score").querySelectorAll(`g.staff[data-n="${n}"]`)) {
+    all.push(...[...s.querySelectorAll("g.note, g.rest, g.mRest")].filter(x => noteEl(x.id)));
+  }
+  const next = all[all.indexOf(g) + d];
+  if (next) select(next.id);
+}
+$("prev").onclick = () => step(-1);
+$("fwd").onclick = () => step(1);
+
+$("next").onclick = () => {
+  const list = problems();
+  if (!list.length) { alert("沒有特別要看的地方了。\n還是建議從頭彈一次，對照原譜。"); return; }
+  let cur = [-1, -1, -1];
+  const n = noteEl(S.sel);
+  if (n) { const { pi, mi } = where(n.parentNode); cur = [pi, Number(staffOf(n)), mi]; }
+  const after = list.find(([pi, st, mi]) => mi > cur[2] || (mi === cur[2] && (pi > cur[0] || (pi === cur[0] && st > cur[1]))));
+  const [pi, st, mi] = after || list[0];
+  const m = measures(parts()[pi])[mi];
+  const ns = kids(m, "note").filter(x => staffOf(x) === String(st) && x.getAttribute("print-object") !== "no");
+  const target = ns.find(x => x.getAttribute("color") === RED) || ns[0];
+  if (target) select(target.getAttribute("id"), false);
+  document.getElementById(target ? target.getAttribute("id") : "")?.scrollIntoView({ block: "center" });
+};
+
+document.addEventListener("keydown", e => {
+  if (!S.doc) return;
+  if ((e.ctrlKey || e.metaKey) && e.key === "z") { e.preventDefault(); $("undo").click(); return; }
+  if (!S.sel) return;
+  const keys = { ArrowUp: "up", ArrowDown: "down", Delete: "del", Backspace: "del", ArrowLeft: "prev", ArrowRight: "fwd", Escape: "close" };
+  if (keys[e.key]) { e.preventDefault(); $(keys[e.key]).click(); }
+});
+</script>
+<script type="module">
+// 畫譜的程式（Verovio）；版本要跟維護的電腦（pip 的 verovio）一樣，排出來才會一樣
+const CDN = "https://cdn.jsdelivr.net/npm/verovio@6.4.1/dist/";
+try {
+  const { default: createVerovioModule } = await import(CDN + "verovio-module.mjs");
+  const { VerovioToolkit } = await import(CDN + "verovio.mjs");
+  const mod = await createVerovioModule();
+  vrvReady(new VerovioToolkit(mod), VerovioToolkit, mod);
+} catch (e) {
+  console.error(e);
+  failLoad();
+}
+</script>
+</body>
+</html>

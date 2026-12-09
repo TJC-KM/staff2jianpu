@@ -3,6 +3,8 @@
 網頁「掃描的譜」把 PDF 送到收件服務（gas-scan/）排隊，這支程式定時去領：
 跑 Audiveris 認譜、用 scan2jianpu.py 標簡譜，標好的譜傳回收件服務（存到「02.詩譜/加工回覆區」，
 要 LINE 回覆的由收件服務排進小幫手），要 Email 回覆的由這台電腦用 Gmail 寄出。
+附加功能「先移調，再寫簡譜」也排在同一個隊伍：Audiveris 和 homr 一起認（omr_merge.py），
+移調、重新排版、寫簡譜（transpose2jianpu.py），連辨識好的原調譜一起傳回去（改譜頁用）。
 
   python scan_queue.py run              處理排隊中的譜（工作排程器定時跑這個）
   python scan_queue.py check            檢查設定和連線，不處理譜
@@ -45,6 +47,8 @@ NOTICE_CLEAN = "這是電腦辨識掃描譜標的，可能有錯，請對照五�
 NO_CHART = "第一頁左上角沒有空位，這次沒有加上升降記號對照圖。"
 CHART = os.path.join(os.path.dirname(os.path.abspath(__file__)), "solfege-chart.png")
 FOOTER = f"——\n這封信是「五線譜加簡譜」自動寄出的：{SITE}"
+SEMI_NAME = {-1: "降半音", -2: "降全音"}
+NOTICE_TRANSPOSE = "這是電腦辨識原譜後自動移調、標的簡譜，可能有少數錯音，請對照原譜確認。"
 
 log = logging.getLogger("scan_queue")
 
@@ -177,9 +181,10 @@ def give_up(job, reason):
         log.error(f"#{job['no']} 回報失敗也失敗了：{e}（之後會再領到這份）")
         return
     if job["email"]:
-        body = (f"平安！\n\n很抱歉，您在「五線譜加簡譜」網頁傳的〈{job['name']}〉沒辦法自動標簡譜：{reason}。\n"
+        what = "移調、標簡譜" if job.get("transpose") in SEMI_NAME else "標簡譜"
+        body = (f"平安！\n\n很抱歉，您在「五線譜加簡譜」網頁傳的〈{job['name']}〉沒辦法自動{what}：{reason}。\n"
                 f"原檔已經留給維護的同工看看。\n\n{FOOTER}\n")
-        record_mail(job, [try_mail(job, f"五線譜加簡譜：〈{job['name']}〉沒辦法標簡譜", body)])
+        record_mail(job, [try_mail(job, f"五線譜加簡譜：〈{job['name']}〉沒辦法{what}", body)])
 
 
 def handle(job, exe):
@@ -187,6 +192,9 @@ def handle(job, exe):
     log.info(f"#{no}〈{job['name']}〉開始處理（第 {job['tries']} 次）")
     if job["tries"] > MAX_TRIES:
         give_up(job, "處理了好幾次都沒有完成")
+        return
+    if job.get("transpose") in SEMI_NAME:
+        handle_transpose(job, exe)
         return
     lines = []
 
@@ -269,6 +277,68 @@ def handle(job, exe):
     texts.append(try_mail(job, f"五線譜加簡譜：〈{job['name']}〉標好了（2/2 列印用）", body,
                           attach, base + "-簡譜-列印用.pdf"))
     record_mail(job, texts)
+
+
+def handle_transpose(job, exe):
+    """附加功能「先移調，再寫簡譜」：兩個辨識程式合用 → 移調 → 重新排版、寫簡譜；原調譜一起傳回去給改譜頁用"""
+    from omr_merge import find_homr, recognize
+    from transpose2jianpu import make
+    no = job["no"]
+    semis = job["transpose"]
+
+    def note(text):
+        log.info(f"#{no} {text}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        src = os.path.join(tmp, "score.pdf")
+        with open(src, "wb") as f:
+            f.write(base64.b64decode(job["data"]))
+        try:
+            with fitz.open(src) as doc:
+                pages = doc.page_count
+            xmls = recognize(src, exe, find_homr(), log=note, timeout=120 + 150 * pages)
+            if not xmls:
+                give_up(job, "電腦認不出這份譜（可能不是五線譜，或掃描得太模糊、太斜）")
+                return
+            chart = CHART if job.get("chart") else None
+            pdf, r = make(xmls, semis, result_base(job["name"]), size=job["size"], letters=job.get("letters", False),
+                          colored=job.get("color", False), blank_key_change=job["blank"], chart=chart, log=note)
+        except subprocess.TimeoutExpired:
+            give_up(job, "電腦辨識太久，沒有完成")
+            return
+        except Exception:
+            log.exception(f"#{no} 處理時出錯")
+            give_up(job, "處理時發生錯誤")
+            return
+    if pdf is None:
+        give_up(job, "換調之後排不出譜")
+        return
+
+    summary = f"{SEMI_NAME[semis]}；{r['pages']} 頁、{r['numbers']} 個數字"
+    for k in r["key_changes"]:
+        summary += f"；第 {k['at']} 小節轉調 {k['from_key']} → {k['to_key']}"
+    if r["chart"] is False:
+        summary += "；第一頁左上角沒有空位放對照圖"
+    try:
+        reply = call("done", timeout=600, no=no, data=base64.b64encode(pdf).decode("ascii"), xmls=xmls,
+                     numbers=r["numbers"], chart=r["chart"], summary=summary)
+    except ServiceError as e:
+        log.error(f"#{no} 傳回換好調的譜失敗：{e}（之後會再領到這份重做）")
+        return
+    log.info(f"#{no} 完成：{SEMI_NAME[semis]}、{r['numbers']} 個數字")
+    if not job["email"]:
+        return
+
+    attach, where = attach_or_link(pdf, reply["url"])
+    done = "換好調、標好簡譜了" if r["numbers"] else "換好調了（這份譜沒有人聲的行，沒有標簡譜）"
+    body = f"平安！\n\n您在「五線譜加簡譜」網頁傳的〈{job['name']}〉已經{done}（{SEMI_NAME[semis]}）。{where}\n"
+    if reply.get("editUrl"):
+        body += f"\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n{reply['editUrl']}\n"
+    if r["chart"] is False:
+        body += f"\n{NO_CHART}\n"
+    body += f"\n{NOTICE_TRANSPOSE}\n\n{FOOTER}\n"
+    name = result_base(job["name"]) + "-" + SEMI_NAME[semis] + "-簡譜.pdf"
+    record_mail(job, [try_mail(job, f"五線譜加簡譜：〈{job['name']}〉換好調了（{SEMI_NAME[semis]}）", body, attach, name)])
 
 
 def cmd_run(args):

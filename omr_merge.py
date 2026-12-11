@@ -1198,17 +1198,58 @@ def mvt_order(path):
     return int(m.group(1)) if m else 0
 
 
-def audiveris_mxl(exe, pdf, timeout=None):
-    """Audiveris 認 pdf，回傳 MusicXML（認成好幾首就好幾個，照順序）。檔名先換成英文，Java 讀中文路徑會出問題"""
+def audiveris_run(exe, src, timeout):
+    """Audiveris 認 src，結果存在同一個資料夾；回傳匯出的 .mxl（認成好幾首就好幾個，照順序），認不出來是空的"""
+    folder = os.path.dirname(src)
+    subprocess.run([exe, "-batch", "-transcribe", "-export", "-output", folder, "--", src],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout,
+                   creationflags=NO_WINDOW)
+    return sorted(glob.glob(os.path.join(folder, "*.mxl")), key=mvt_order)
+
+
+def split_pages(src):
+    """src 拆成一頁一個 PDF，每頁放自己的資料夾（Audiveris 的結果照檔名存，放在一起會互相蓋掉）；回傳每頁的路徑"""
+    out = []
+    with fitz.open(src) as doc:
+        for i in range(doc.page_count):
+            path = os.path.join(os.path.dirname(src), f"page{i + 1}", "score.pdf")
+            os.makedirs(os.path.dirname(path))
+            with fitz.open() as one:
+                one.insert_pdf(doc, from_page=i, to_page=i)
+                one.save(path)
+            out.append(path)
+    return out
+
+
+def audiveris_mxl(exe, pdf, timeout=None, log=print, skipped=None):
+    """Audiveris 認 pdf，回傳 MusicXML（認成好幾首就好幾個，照順序）。檔名先換成英文，Java 讀中文路徑會出問題。
+    有一頁認不出來，Audiveris 整份都不匯出：這時改成一頁一頁認，認得出來的頁一頁一首，
+    認不出來的頁跳過、頁碼（從 1 算）加進 skipped"""
     tmp = tempfile.mkdtemp()
     try:
         src = os.path.join(tmp, "score.pdf")
         a4_copy(pdf, src)
-        subprocess.run([exe, "-batch", "-transcribe", "-export", "-output", tmp, "--", src],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=timeout,
-                       creationflags=NO_WINDOW)
-        made = sorted(glob.glob(os.path.join(tmp, "*.mxl")), key=mvt_order)
-        return [read_mxl(p) for p in made]
+        made = audiveris_run(exe, src, timeout)
+        if made:
+            return [read_mxl(p) for p in made]
+        pages = split_pages(src)
+        if len(pages) < 2:
+            return []
+        log("整份認不出來，改成一頁一頁認")
+        out = []
+        bad = []
+        for i, one in enumerate(pages):
+            made = audiveris_run(exe, one, timeout)
+            if not made:
+                bad.append(i + 1)
+            out += [read_mxl(p) for p in made]
+        if not out:
+            return []
+        if bad:
+            log("認不出來的頁：第 " + "、".join(str(n) for n in bad) + " 頁")
+            if skipped is not None:
+                skipped += bad
+        return out
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 
@@ -1234,10 +1275,11 @@ def homr_mxl(python, pdf, timeout=None, log=print):
         shutil.rmtree(tmp, ignore_errors=True)
 
 
-def recognize(pdf, audiveris, homr_python=None, log=print, timeout=None):
-    """PDF → 合好的原調 MusicXML（一首一個，沒把握的小節音是紅色）；Audiveris 認不出來回傳空的"""
+def recognize(pdf, audiveris, homr_python=None, log=print, timeout=None, skipped=None):
+    """PDF → 合好的原調 MusicXML（一首一個，沒把握的小節音是紅色）；Audiveris 認不出來回傳空的。
+    skipped（list）：認不出來、跳過的頁碼（從 1 算）加進去"""
     log("Audiveris 辨識中…")
-    a = audiveris_mxl(audiveris, pdf, timeout)
+    a = audiveris_mxl(audiveris, pdf, timeout, log, skipped)
     if not a:
         log("Audiveris 認不出樂譜")
         return []
@@ -1262,7 +1304,10 @@ def main():
     if not exe:
         print("找不到 Audiveris")
         return 1
-    xmls = recognize(a.pdf, exe, find_homr(a.homr))
+    skipped = []
+    xmls = recognize(a.pdf, exe, find_homr(a.homr), skipped=skipped)
+    if skipped:
+        print("認不出來、跳過的頁：", skipped)
     os.makedirs(a.out, exist_ok=True)
     base = os.path.splitext(os.path.basename(a.pdf))[0]
     for k, x in enumerate(xmls):

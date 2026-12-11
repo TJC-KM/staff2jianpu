@@ -280,6 +280,13 @@ def handle(job, exe):
     record_mail(job, texts)
 
 
+def skipped_note(skipped):
+    """一頁一頁認時跳過的頁 → 印在譜上、寫在信裡的一句話；沒有跳過的頁回傳 None"""
+    if not skipped:
+        return None
+    return "原稿第 " + "、".join(str(n) for n in skipped) + " 頁電腦認不出樂譜，沒有換調"
+
+
 def handle_transpose(job, exe):
     """網頁的「移調」模式：兩個辨識程式合用 → 移調 → 重新排版（不寫簡譜）；原調譜一起傳回去給改錯音頁用"""
     from omr_merge import find_homr, recognize
@@ -297,11 +304,13 @@ def handle_transpose(job, exe):
         try:
             with fitz.open(src) as doc:
                 pages = doc.page_count
-            xmls = recognize(src, exe, find_homr(), log=note, timeout=120 + 150 * pages)
+            skipped = []
+            xmls = recognize(src, exe, find_homr(), log=note, timeout=120 + 150 * pages, skipped=skipped)
             if not xmls:
                 give_up(job, "電腦認不出這份譜（可能不是五線譜，或掃描得太模糊、太斜）")
                 return
-            pdf, r = make(xmls, semis, result_base(job["name"]), jianpu=False, log=note)
+            warn = skipped_note(skipped)
+            pdf, r = make(xmls, semis, result_base(job["name"]), jianpu=False, log=note, warn=warn)
         except subprocess.TimeoutExpired:
             give_up(job, "電腦辨識太久，沒有完成")
             return
@@ -314,6 +323,8 @@ def handle_transpose(job, exe):
         return
 
     summary = f"{SEMI_NAME[semis]}；{r['pages']} 頁"
+    if warn:
+        summary += f"；{warn}"
     try:
         reply = call("done", timeout=600, no=no, data=base64.b64encode(pdf).decode("ascii"), xmls=xmls,
                      numbers=0, summary=summary)
@@ -326,6 +337,8 @@ def handle_transpose(job, exe):
 
     attach, where = attach_or_link(pdf, reply["url"])
     body = f"平安！\n\n您在「五線譜加簡譜」網頁傳的〈{job['name']}〉已經換好調了（{SEMI_NAME[semis]}）。{where}\n"
+    if warn:
+        body += f"\n{warn}。\n"
     if reply.get("editUrl"):
         body += f"\n有錯音的話，可以點這裡自己改，改好就能直接下載新的譜：\n{reply['editUrl']}\n"
     body += f"\n{NOTICE_TRANSPOSE}\n\n{FOOTER}\n"

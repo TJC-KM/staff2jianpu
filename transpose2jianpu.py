@@ -736,8 +736,8 @@ def write_jianpu(doc, first_page, svgs, xml, size=8.0, letters=False, colored=Fa
 JH = r"C:/Windows/Fonts/msjh.ttc"  # 微軟正黑體；沒有（瀏覽器裡）就用 PyMuPDF 內建的
 
 
-def label(doc, title, note=NOTICE):
-    """每頁上面加字：第一頁曲名（大）＋說明，其他頁曲名＋頁數"""
+def label(doc, title, note=NOTICE, warn=None):
+    """每頁上面加字：第一頁曲名（大）＋說明（＋紅字 warn），其他頁曲名＋頁數"""
     n = len(doc)
     jh = os.path.exists(JH)
     font = fitz.Font(fontfile=JH) if jh else fitz.Font("china-t")
@@ -747,6 +747,8 @@ def label(doc, title, note=NOTICE):
         if i == 0:
             page.insert_text((w / 2 - font.text_length(title, 16) / 2, 34), title, fontsize=16, **kw)
             page.insert_text((w / 2 - font.text_length(note, 8) / 2, 50), note, fontsize=8, color=(0.35, 0.35, 0.35), **kw)
+            if warn:
+                page.insert_text((w / 2 - font.text_length(warn, 8) / 2, 61), warn, fontsize=8, color=(0.8, 0, 0), **kw)
         else:
             head = f"{title}　{i + 1}／{n}"
             page.insert_text((w - 40 - font.text_length(head, 9), 30), head, fontsize=9, color=(0.35, 0.35, 0.35), **kw)
@@ -766,9 +768,10 @@ def svg_page(svg):
 
 
 def build_pdf(pieces, title, size=8.0, letters=False, colored=False, blank_key_change=True, chart=None, log=print,
-              jianpu=True):
+              jianpu=True, warn=None):
     """pieces：[(score_for_render() 的結果, 每頁 SVG)]（一份譜辨識出好幾首時一首一個）→ PDF 的 bytes 和摘要。
-    jianpu=False：只移調、重新排好，人聲不寫簡譜（網頁的「移調」模式；數字大小、顏色、對照圖這些設定用不到）"""
+    jianpu=False：只移調、重新排好，人聲不寫簡譜（網頁的「移調」模式；數字大小、顏色、對照圖這些設定用不到）。
+    warn：第一頁說明下面加一行紅字（例如哪幾頁認不出來）"""
     doc = fitz.open()
     total = 0
     changes = []
@@ -782,7 +785,7 @@ def build_pdf(pieces, title, size=8.0, letters=False, colored=False, blank_key_c
             changes += ch
     if not len(doc):
         return None, dict(numbers=0, pages=0, key_changes=[], chart=None)
-    label(doc, title)
+    label(doc, title, warn=warn)
     chart_added = s2j.add_chart(doc[0], chart, log) if chart and jianpu else None
     data = doc.tobytes(garbage=3, deflate=True)
     log(f"完成：{len(doc)} 頁、{total} 個數字" if jianpu else f"完成：{len(doc)} 頁")

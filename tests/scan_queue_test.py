@@ -290,11 +290,12 @@ try:
         original_xml = f.read()
     seen = []
 
-    def fake_recognize(pdf, exe, homr_python=None, log=print, timeout=None):
+    def fake_recognize(pdf, exe, homr_python=None, log=print, timeout=None, skipped=None):
         assert timeout and timeout > 120
         seen.append(os.path.getsize(pdf))
         if os.path.getsize(pdf) == os.path.getsize(vector):
             return []
+        skipped += [3, 5]  # 一頁一頁認時有兩頁認不出來
         return [original_xml]
 
     omr_merge.recognize = fake_recognize
@@ -316,7 +317,9 @@ try:
     t, bad, plain = rows[-3], rows[-2], rows[-1]
     print(f"    #{t['編號']} {t['狀態']} 摘要：{t['結果摘要']}")
     edit_key = str(t["改譜鑰匙"])
-    check(t["狀態"] == "完成" and t["結果摘要"] == "升 3 個半音；7 頁", "移調的譜完成，摘要寫升 3 個半音、頁數（沒有數字個數）")
+    skip = "原稿第 3、5 頁電腦認不出樂譜，沒有換調"
+    check(t["狀態"] == "完成" and t["結果摘要"] == f"升 3 個半音；7 頁；{skip}",
+          "移調的譜完成，摘要寫升 3 個半音、頁數（沒有數字個數）、哪幾頁認不出來")
     check(len(edit_key) == 64 and all(c in "0123456789abcdef" for c in edit_key) and t["原調譜"], "有原調譜和 64 碼的改譜鑰匙")
     check(t["列印用的譜"] == "", "移調的譜只有一份（沒有列印用的另一份）")
     outs = [f for f in s["files"].values() if f["name"] == "傳救恩到遙遠之地-升3個半音.pdf"]
@@ -334,6 +337,8 @@ try:
     body = m.get_body(("plain",)).get_content()
     print("    ---- 移調的信 ----\n" + "\n".join("    " + x for x in body.splitlines()))
     check([p.get_filename() for p in m.iter_attachments()] == ["傳救恩到遙遠之地-升3個半音.pdf"], "信的附件檔名")
+    first_page = fitz.open(stream=next(m.iter_attachments()).get_content(), filetype="pdf")[0].get_text().replace("\n", "")
+    check(skip + "。" in body and skip in first_page, "認不出來的頁：信裡和譜的第一頁都有寫")
     check("換好調了（升 3 個半音）" in m["Subject"] and "edit.html#" + edit_key in body
           and "簡譜" not in body.replace("五線譜加簡譜", ""), "信的主旨、改譜連結，沒提簡譜")
     chars, colors = mark_style(m)

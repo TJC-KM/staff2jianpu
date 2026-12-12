@@ -207,16 +207,19 @@ def handle(job, exe):
         src = os.path.join(tmp, "score.pdf")
         out = os.path.join(tmp, "out.pdf")
         clean_out = os.path.join(tmp, "clean.pdf")
+        flat = os.path.join(tmp, "flat.pdf")
         with open(src, "wb") as f:
             f.write(base64.b64decode(job["data"]))
         try:
             with fitz.open(src) as doc:
                 pages = doc.page_count
-            omr = run_audiveris(exe, src, note, timeout=120 + 60 * pages)
+            omr = run_audiveris(exe, src, note, timeout=120 + 60 * pages, flat_pdf=flat)
             if omr is None:
                 give_up(job, "電腦認不出這份譜（可能不是五線譜，或掃描得太模糊、太斜）")
                 return
             chart = CHART if job.get("chart") else None
+            if os.path.exists(flat):  # 照片歪的頁拉平過，標在拉平的譜上
+                src = flat
             r = annotate_scan(src, out, omr, size=job["size"], blank_key_change=job["blank"], log=note,
                               pdf_clean=clean_out, chart=chart,
                               letters=job.get("letters", False), colored=job.get("color", False))

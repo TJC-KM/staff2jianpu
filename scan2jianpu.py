@@ -25,9 +25,11 @@ import tempfile
 import time
 import zipfile
 import xml.etree.ElementTree as ET
+from collections import Counter
 
 import numpy as np
 
+import straighten
 from staff2jianpu import (KEY_NAMES, NO_KEY, PART_NAMES, InkMap, Note, Staff, Stem, assign_voices,
                           at, best_ref_octaves, chart_spot, draw_row, fitz, jianpu, jp_octave, key_from_cluster,
                           line_color, mark_text, match_line_break_ties, measures, order_color_systems, part_of)
@@ -41,6 +43,9 @@ DOT_EDGE = 0.5  # 形狀的把握不夠、原圖那裡黑白交界又佔這麼�
 NEW_CLEF_CTX = 0.9  # 塗黑後才認到的譜號，把握（ctx-grade）要這麼多才用：真的譜號 0.93 以上，認錯的 0.55～0.76
 FILL_GAIN = 0.01  # 塗黑後有把握的符頭要多這個比例才用：只多一點點的是 Audiveris 每次認法不同，換了不一定比較好
 FILL_LOG = "把音符的網點塗黑，再辨識一次（每頁約 20 秒）…"  # 桌面版看到這行就改說「每頁大約一分鐘」
+FLAT_LOG = "照片歪的頁把五線拉平，再辨識一次（每頁約 20 秒）…"  # 桌面版看到這行也改說「每頁大約一分鐘」
+FLAT_KEEP = 0.97  # 拉平後有把握的符頭少到這個比例以下，就是變差
+FLAT_MORE = 1.1  # 分行跟原本一樣時，有把握的數字（移調看符頭）要多到這個比例才換：多一點點的（到 1.07）常是誤標
 CANCEL_GAP = 2.5  # 行頭調號離譜號超過這麼多線距、中間又有直的筆畫，就是先印了還原記號（真的轉調）：平常 0～2，印了 3 個還原記號 3.5
 # 調號第一個記號的位置（Audiveris 的 pitch，0 是中間那條線、往上是負的）：(是不是低音譜號, 升 1／降 -1)
 FIRST_ALTER = {(False, 1): -4, (False, -1): 0, (True, 1): -2, (True, -1): 2}
@@ -61,31 +66,46 @@ def find_audiveris(given):
     return None
 
 
-def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None, auto_fill=False):
-    """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
-    頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄，先縮放成 A4 寬再給它；
-    .omr 的座標是照頁面比例換回原檔的，不受影響。
-    fill：符頭是灰色網點印的，Audiveris 會當成空心音符或整個漏掉。勾了就把網點塗黑再認一次，
-    有把握的符頭多 FILL_GAIN 以上才用塗黑的結果。
-    auto_fill：沒勾 fill 時，認到的符頭有 DOTTED_SHARE 以上是網點，就自動塗黑再認一次（桌面版用），其他譜照原本只認一次。
-    兩個都沒有時照原本只認一次，網點印的譜用 log 說 hint（給 None 就不說）。
-    timeout（秒）：每次跑 Audiveris 超過就停掉，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）；
-    塗黑那次超過時間就用第一次的結果"""
-    tmp = tempfile.mkdtemp()
-    try:
-        src = os.path.join(tmp, "score.pdf")
-        doc = fitz.open(pdf)
-        if any(not 300 <= page.rect.width <= 1000 for page in doc):
-            fixed = fitz.open()
+def fit_a4(pdf, dst):
+    """頁面太大或太小（例如 1700 點寬的掃描檔）Audiveris 會整頁放棄：縮放成 A4 寬存到 dst，大小正常的照抄"""
+    with fitz.open(pdf) as doc:
+        if all(300 <= page.rect.width <= 1000 for page in doc):
+            shutil.copyfile(pdf, dst)
+            return
+        with fitz.open() as fixed:
             for i, page in enumerate(doc):
                 page.remove_rotation()  # show_pdf_page 不管「顯示時轉 90 度」的設定，先轉正
                 q = fixed.new_page(width=595, height=page.rect.height * 595 / page.rect.width)
                 q.show_pdf_page(q.rect, doc, i)
-            fixed.save(src)
-        else:
-            shutil.copyfile(pdf, src)
+            fixed.save(dst)
+
+
+def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None, auto_fill=False, flat_pdf=None):
+    """跑 Audiveris，回傳 .omr 的內容（bytes）。檔名先換成英文，避免 Java 讀中文路徑出問題。
+    頁面先縮放成 A4 寬再給它（fit_a4）；.omr 的座標是照頁面比例換回原檔的，不受影響。
+    fill：符頭是灰色網點印的，Audiveris 會當成空心音符或整個漏掉。勾了就把網點塗黑再認一次，
+    有把握的符頭多 FILL_GAIN 以上才用塗黑的結果。
+    auto_fill：沒勾 fill 時，認到的符頭有 DOTTED_SHARE 以上是網點，就自動塗黑再認一次（桌面版用），其他譜照原本只認一次。
+    兩個都沒有時照原本只認一次，網點印的譜用 log 說 hint（給 None 就不說）。
+    flat_pdf：照片拍歪的頁拉平再認一次，比較好才換（straighten_pages）。有換的話，換過的整份譜存在這個路徑，
+    🚨 標簡譜要用這一份（座標是照它算的），沒有換就沒有這個檔、用原本的 pdf。給 None 就不拉平。
+    timeout（秒）：每次跑 Audiveris 超過就停掉，丟出 subprocess.TimeoutExpired（排程處理用，命令列不限時間）；
+    塗黑、拉平那次超過時間就用第一次的結果"""
+    tmp = tempfile.mkdtemp()
+    try:
+        src = os.path.join(tmp, "score.pdf")
+        fit_a4(pdf, src)
         log("Audiveris 辨識中（每頁約 20 秒）…")
         omr = audiveris_once(exe, src, timeout)
+        if flat_pdf:
+            try:
+                omr = straighten_pages(exe, pdf, omr, log, timeout, flat_pdf)
+            except Exception as e:  # 拉平只是退路，出什麼錯都不能害原本讀得出來的譜失敗
+                log(f"拉平的時候出錯，用原本的結果：{e!r}")
+                if os.path.exists(flat_pdf):
+                    os.remove(flat_pdf)
+            if os.path.exists(flat_pdf):
+                fit_a4(flat_pdf, src)
         if omr is None:
             return None
         if not fill:
@@ -109,6 +129,120 @@ def run_audiveris(exe, pdf, log, timeout=None, fill=False, hint=None, auto_fill=
         return merge_filled(omr, again, src)
     finally:
         remove_temp(tmp)
+
+
+def straighten_pages(exe, pdf, omr, log, timeout, flat_pdf):
+    """照片拍歪、紙不平的頁把五線拉平再認一次：歪的時候 Audiveris 會把一行譜拆成好幾段（鋼琴被當成人聲、
+    譜號和調號讀不到），五線也會被看成連結線、少標數字。一頁一頁比（flat_change），真的變好才換，
+    跟原本差不多的不換；平放掃描的譜不會走到這裡。回傳 .omr；有換就把換過的整份譜存到 flat_pdf。omr 是 None（整份認不出來）也會試"""
+    tilted = straighten.tilted_pages(pdf)
+    if not tilted:
+        return omr
+    log(FLAT_LOG)
+    tmp = tempfile.mkdtemp()
+    try:
+        whole = os.path.join(tmp, "whole.pdf")
+        straighten.flatten(pdf, whole, tilted)
+        with fitz.open(whole) as doc:
+            count = doc.page_count
+        pages = sorted(tilted) if omr else list(range(count))
+        part = os.path.join(tmp, "part.pdf")
+        straighten.only_pages(whole, pages, part)
+        src = os.path.join(tmp, "flat", "score.pdf")
+        os.makedirs(os.path.dirname(src))
+        fit_a4(part, src)
+        try:
+            again = audiveris_once(exe, src, timeout)
+        except subprocess.TimeoutExpired:
+            log("拉平後辨識太久，用原本的結果")
+            return omr
+        if again is None:
+            return omr
+        if omr is None:
+            shutil.copyfile(whole, flat_pdf)
+            used = sorted(tilted)
+        else:
+            before, after = page_shapes(omr), page_shapes(again)
+            swap = {}  # 原本第幾頁 → 拉平後的 .omr 第幾頁
+            same = []  # 分行跟原本差不多的頁：再比標出來的數字
+            for k, i in enumerate(pages):
+                change = flat_change(before.get(i), after.get(k))
+                if change >= 0:
+                    swap[i] = k
+                if change == 0:
+                    same.append(i)
+            if same:
+                trial = os.path.join(tmp, "trial.pdf")
+                straighten.swap_pages(pdf, whole, swap, trial)
+                old = sure_numbers(pdf, omr, tmp)
+                new = sure_numbers(trial, replace_sheets(omr, again, swap), tmp)
+                for i in same:
+                    if new[i] < old[i] * FLAT_MORE:
+                        del swap[i]
+            if not swap:
+                log("拉平後沒有比較好，用原本的結果")
+                return omr
+            straighten.swap_pages(pdf, whole, swap, flat_pdf)
+            again = replace_sheets(omr, again, swap)
+            used = sorted(swap)
+        log(f"提醒：第 {straighten.page_list(used)} 頁的照片有點歪，已經先把五線拉平，再標在拉平的頁面上")
+        return again
+    finally:
+        remove_temp(tmp)
+
+
+def page_shapes(omr):
+    """.omr 每一頁認成什麼樣子：{第幾頁（從 0 算）: (幾行, 幾條譜表, 有把握的符頭幾個)}"""
+    z = zipfile.ZipFile(io.BytesIO(omr))
+    out = {}
+    for name in z.namelist():
+        m = re.match(r"sheet#(\d+)/sheet#\d+\.xml$", name)
+        if not m:
+            continue
+        root = ET.fromstring(z.read(name))
+        sure = 0
+        for h in root.iter("head"):
+            if float(h.get("ctx-grade") or h.get("grade") or 1) >= LOW_GRADE:
+                sure += 1
+        staves = sum(1 for s in root.iter("staff") if s.find("lines") is not None)
+        out[int(m.group(1)) - 1] = (sum(1 for _ in root.iter("system")), staves, sure)
+    return out
+
+
+def flat_change(old, new):
+    """拉平後這一頁（page_shapes 的一項）跟原本比：1 變好、0 差不多、-1 變差。
+    變好是譜表變多、或平均一行幾條譜表變多（歪的時候一行會拆成好幾行）。只有符頭變多不算，會多出假的符頭"""
+    if new is None or not new[2]:
+        return -1
+    if old is None:
+        return 1
+    if new[1] < old[1] or new[1] * old[0] < old[1] * new[0] or new[2] < old[2] * FLAT_KEEP:
+        return -1
+    if new[1] > old[1] or new[1] * old[0] > old[1] * new[0]:
+        return 1
+    return 0
+
+
+def sure_numbers(pdf, omr, folder):
+    """照 .omr 標一次，看每頁有把握的數字有幾個：{第幾頁（從 0 算）: 數字減掉橘色圈、橘色框}"""
+    r = annotate_scan(pdf, os.path.join(folder, "count.pdf"), omr, log=lambda text: None)
+    return r["sure"]
+
+
+def replace_sheets(first, again, swap):
+    """first 這份 .omr 裡，第 i 頁換成 again 的第 k 頁（swap：{i: k}，都從 0 算）"""
+    old, new = zipfile.ZipFile(io.BytesIO(first)), zipfile.ZipFile(io.BytesIO(again))
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in old.infolist():
+            m = re.match(r"sheet#(\d+)/", item.filename)
+            if not m or int(m.group(1)) - 1 not in swap:
+                out.writestr(item, old.read(item.filename))
+        for i, k in swap.items():
+            for name in new.namelist():
+                if name.startswith(f"sheet#{k + 1}/"):
+                    out.writestr(name.replace(f"sheet#{k + 1}", f"sheet#{i + 1}"), new.read(name))
+    return buf.getvalue()
 
 
 def audiveris_once(exe, src, timeout):
@@ -1302,6 +1436,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
 
     # 第二輪：畫上去，要核對的地方用橘色圈、橘色框標出來
     total = 0
+    sure = Counter()  # 每頁的數字減掉橘色圈、橘色框（straighten_pages 比較用）
     flags = {"low": [], "chord": [], "voice": [], "empty": []}
     marks = []  # (頁, 圈或框, 線寬)：數字都畫好、存完列印用的那份才畫上去
     for pi, p in enumerate(pages):
@@ -1328,6 +1463,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
             for side, items in rows.items():
                 draw_row(shape, ink, st, side, items, size * zoom)
                 total += len(items)
+                sure[pi] += len(items)
 
             # 橘色圈：Audiveris 沒把握的音、和弦可能少讀到一個音、讀到了卻分不出是哪一部的音
             placed = {id(n) for n, _ in pairs}
@@ -1366,6 +1502,8 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         clean.save(pdf_clean, garbage=3, deflate=True)
         clean.close()
     draw_marks(doc, marks)
+    for pi, _, _ in marks:
+        sure[pi] -= 1
     if total:
         add_notice(doc[0], NOTICE)
     doc.save(pdf_out, garbage=3, deflate=True)
@@ -1377,7 +1515,7 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
         if where:
             log(f"{titles[reason]}：{len(where)} 個：" + "、".join(f"第 {b} 小節（第 {pg} 頁）" for pg, b in where))
     log(f"完成：{total} 個數字 → {pdf_out}")
-    return dict(numbers=total, vocal=vocal_count, chart=chart_added, **{k: len(v) for k, v in flags.items()})
+    return dict(numbers=total, sure=sure, vocal=vocal_count, chart=chart_added, **{k: len(v) for k, v in flags.items()})
 
 
 def main():
@@ -1407,13 +1545,19 @@ def main():
             print("找不到 Audiveris：請安裝（https://github.com/Audiveris/audiveris/releases），"
                   "或用 --audiveris、環境變數 AUDIVERIS 指定 Audiveris.exe 的位置")
             return 1
-        omr = run_audiveris(exe, args.pdf, print, fill=args.fill,
+        flat = base + "-拉平.pdf"
+        if os.path.exists(flat):
+            os.remove(flat)  # 上次留下的，不然會以為這次也有拉平
+        omr = run_audiveris(exe, args.pdf, print, fill=args.fill, flat_pdf=flat,
                             hint="提醒：這份譜的音符是灰色網點印的，可能漏認很多音，可以加 --fill 再跑一次（時間多一倍）")
         if omr is None:
             print("Audiveris 沒有產生結果，可能這份 PDF 認不出樂譜")
             return 1
         with open(base + "-辨識.omr", "wb") as f:
             f.write(omr)
+        if os.path.exists(flat):
+            print(f"拉平過的譜：{flat}（之後要用 --omr 重標，譜要給這一份）")
+            args.pdf = flat
     vocal = {int(v) for v in args.vocal.split(",")} if args.vocal else None
     clean = out.rsplit(".", 1)[0] + "-列印用.pdf"
     r = annotate_scan(args.pdf, out, omr, size=args.size, vocal_override=vocal,

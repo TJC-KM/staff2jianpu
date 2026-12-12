@@ -13,6 +13,7 @@ on:
       - app_gui.py
       - staff2jianpu.py
       - scan2jianpu.py
+      - straighten.py
       - requirements.txt
       - solfege-chart.png
       - .github/workflows/build.yml

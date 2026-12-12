@@ -183,7 +183,7 @@ try:
     omrs = {os.path.getsize(good): os.path.join(OMR, "傳救恩到遙遠之地-辨識.omr"),
             os.path.getsize(good2): os.path.join(OMR, "攜手同行-辨識.omr")}
 
-    def fake_audiveris(exe, src, log, timeout=None):
+    def fake_audiveris(exe, src, log, timeout=None, flat_pdf=None):
         assert timeout and timeout > 120
         p = omrs.get(os.path.getsize(src))
         if not p:

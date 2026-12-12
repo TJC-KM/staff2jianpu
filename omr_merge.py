@@ -21,6 +21,8 @@ import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from fractions import Fraction
 
+import straighten
+from scan2jianpu import FLAT_LOG, FLAT_MORE, fit_a4, flat_change, page_shapes, remove_temp
 from transpose2jianpu import STEP_SEMI, fitz, key_alters, read_mxl, to_text
 
 RED = "#E00000"
@@ -1179,20 +1181,6 @@ def find_homr(given=None):
     return None
 
 
-def a4_copy(pdf, dst):
-    """頁面太大或太小 Audiveris 會整頁放棄：縮放成 A4 寬（跟 scan2jianpu.run_audiveris 一樣）"""
-    doc = fitz.open(pdf)
-    if all(300 <= page.rect.width <= 1000 for page in doc):
-        shutil.copyfile(pdf, dst)
-        return
-    fixed = fitz.open()
-    for i, page in enumerate(doc):
-        page.remove_rotation()
-        q = fixed.new_page(width=595, height=page.rect.height * 595 / page.rect.width)
-        q.show_pdf_page(q.rect, doc, i)
-    fixed.save(dst)
-
-
 def mvt_order(path):
     m = re.search(r"\.mvt(\d+)\.mxl$", path)
     return int(m.group(1)) if m else 0
@@ -1221,17 +1209,84 @@ def split_pages(src):
     return out
 
 
-def audiveris_mxl(exe, pdf, timeout=None, log=print, skipped=None):
-    """Audiveris 認 pdf，回傳 MusicXML（認成好幾首就好幾個，照順序）。檔名先換成英文，Java 讀中文路徑會出問題。
+def whole_run(exe, pdf, folder, timeout):
+    """Audiveris 認整份，回傳匯出的 MusicXML（有一頁認不出來就整份不匯出，是空的）。
+    檔名先換成英文，Java 讀中文路徑會出問題"""
+    src = os.path.join(folder, "score.pdf")
+    os.makedirs(folder)
+    fit_a4(pdf, src)
+    return [read_mxl(p) for p in audiveris_run(exe, src, timeout)]
+
+
+def run_shapes(folder):
+    """whole_run 用過的資料夾裡，每一頁認成什麼樣子（page_shapes）；沒有匯出時 .omr 多半還在"""
+    omr = os.path.join(folder, "score.omr")
+    if not os.path.exists(omr):
+        return {}
+    with open(omr, "rb") as f:
+        return page_shapes(f.read())
+
+
+def flat_score_better(old, new, old_shapes, new_shapes):
+    """拉平後整份有沒有比較好。old、new 是匯出的 MusicXML：先看有沒有匯出、認成幾首（歪的時候會拆成好幾首），
+    一樣就一頁一頁比（flat_change），變好的頁要比變差的多，
+    一樣多就要整份有把握的符頭多一成以上，不然用原本的"""
+    if bool(old) != bool(new):
+        return bool(new)
+    if len(old) != len(new):
+        return len(new) < len(old)
+    pages = set(old_shapes) | set(new_shapes)
+    change = sum(flat_change(old_shapes.get(i), new_shapes.get(i)) for i in pages)
+    if change:
+        return change > 0
+    return sum(s[2] for s in new_shapes.values()) > sum(s[2] for s in old_shapes.values()) * FLAT_MORE
+
+
+def flat_run(exe, pdf, first, folder, timeout, log):
+    """照片拍歪的頁把五線拉平（存成 folder 裡的 flat.pdf），整份再認一次。first 是原本認的結果（folder 裡的 first）。
+    回傳 (要不要改用拉平的, 拉平後匯出的 MusicXML)：整份都匯不出來、但拉平後分行比較好時，後面一頁一頁認要用拉平的"""
+    tilted = straighten.tilted_pages(pdf)
+    if not tilted:
+        return False, []
+    log(FLAT_LOG)
+    flat = os.path.join(folder, "flat.pdf")
+    straighten.flatten(pdf, flat, tilted)
+    try:
+        again = whole_run(exe, flat, os.path.join(folder, "again"), timeout)
+    except subprocess.TimeoutExpired:
+        log("拉平後辨識太久，用原本的結果")
+        return False, []
+    if not flat_score_better(first, again, run_shapes(os.path.join(folder, "first")),
+                             run_shapes(os.path.join(folder, "again"))):
+        log("拉平後沒有比較好，用原本的結果")
+        return False, []
+    log(f"第 {straighten.page_list(tilted)} 頁的照片有點歪，用拉平後的結果")
+    return True, again
+
+
+def audiveris_mxl(exe, pdf, timeout=None, log=print, skipped=None, flat_pdf=None):
+    """Audiveris 認 pdf，回傳 MusicXML（認成好幾首就好幾個，照順序）。
+    flat_pdf：照片拍歪的頁把五線拉平再認一次，比較好才用（flat_score_better）；有用的話，拉平過的整份譜存在這個路徑。
     有一頁認不出來，Audiveris 整份都不匯出：這時改成一頁一頁認，認得出來的頁一頁一首，
     認不出來的頁跳過、頁碼（從 1 算）加進 skipped"""
     tmp = tempfile.mkdtemp()
     try:
+        use = pdf
+        best = whole_run(exe, pdf, os.path.join(tmp, "first"), timeout)
+        if flat_pdf:
+            try:
+                better, again = flat_run(exe, pdf, best, tmp, timeout, log)
+            except Exception as e:  # 拉平只是退路，出什麼錯都不能害原本讀得出來的譜失敗
+                log(f"拉平的時候出錯，用原本的結果：{e!r}")
+                better = False
+            if better:
+                use = os.path.join(tmp, "flat.pdf")
+                shutil.copyfile(use, flat_pdf)
+                best = again
+        if best:
+            return best
         src = os.path.join(tmp, "score.pdf")
-        a4_copy(pdf, src)
-        made = audiveris_run(exe, src, timeout)
-        if made:
-            return [read_mxl(p) for p in made]
+        fit_a4(use, src)
         pages = split_pages(src)
         if len(pages) < 2:
             return []
@@ -1251,7 +1306,7 @@ def audiveris_mxl(exe, pdf, timeout=None, log=print, skipped=None):
                 skipped += bad
         return out
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_temp(tmp)
 
 
 def homr_mxl(python, pdf, timeout=None, log=print):
@@ -1279,11 +1334,16 @@ def recognize(pdf, audiveris, homr_python=None, log=print, timeout=None, skipped
     """PDF → 合好的原調 MusicXML（一首一個，沒把握的小節音是紅色）；Audiveris 認不出來回傳空的。
     skipped（list）：認不出來、跳過的頁碼（從 1 算）加進去"""
     log("Audiveris 辨識中…")
-    a = audiveris_mxl(audiveris, pdf, timeout, log, skipped)
-    if not a:
-        log("Audiveris 認不出樂譜")
-        return []
-    h = homr_mxl(homr_python, pdf, timeout, log)
+    tmp = tempfile.mkdtemp()
+    try:
+        flat = os.path.join(tmp, "flat.pdf")
+        a = audiveris_mxl(audiveris, pdf, timeout, log, skipped, flat)
+        if not a:
+            log("Audiveris 認不出樂譜")
+            return []
+        h = homr_mxl(homr_python, flat if os.path.exists(flat) else pdf, timeout, log)
+    finally:
+        remove_temp(tmp)
     log(f"Audiveris 認成 {len(a)} 首；homr 認到 {len(h)} 頁" if homr_python else
         f"Audiveris 認成 {len(a)} 首；沒有 homr，只用 Audiveris")
     roots, red, stats = combine([ET.fromstring(x) for x in a], [ET.fromstring(x) for x in h])

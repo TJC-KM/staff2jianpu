@@ -664,7 +664,7 @@ class App:
         self.scan_lines = []  # 掃描的譜：annotate_scan 的紀錄（背景執行緒寫，做完才交給視窗）
         self.reading_since = None  # 電腦辨識開始的時間，畫面顯示已經等了多久
         self.reading_pages = 0
-        self.reading_fill = False  # 音符是網點印的，正在塗黑再辨識一次：時間多一倍
+        self.reading_again = ""  # 正在塗黑或拉平再辨識一次時，顯示的說明（時間多一倍）
         self.reading_name = ""
         self.log_shown = False
         self.busy = False
@@ -983,18 +983,21 @@ class App:
         self.set_busy(True, mode="indeterminate")
         self.reading_name = os.path.basename(path)
         options = self.read_options()
-        self.reading_fill = False
+        self.reading_again = ""
         self.show_status("準備電腦辨識…", "busy", [(f"〈{self.reading_name}〉", "body")])
         threading.Thread(target=self.scan_work, args=(path, audiveris_path(), options), daemon=True).start()
 
     def scan_log(self, text):
         self.scan_lines.append(text)
         if text == scan2jianpu.FILL_LOG:
-            self.reading_fill = True
+            self.reading_again = "這份譜的音符是灰色小點點印的，電腦正在塗黑再認一次，要多等一些時間。"
+        elif text == scan2jianpu.FLAT_LOG:
+            self.reading_again = "這份譜的照片有點歪，電腦正在把五線拉平再認一次，要多等一些時間。"
         self.q.put(("log", text))
 
     def scan_work(self, path, exe, options):
         self.scan_lines = []
+        folder = None
         try:
             doc, problem = staff2jianpu.open_pdf(path)
             if doc is None:
@@ -1009,8 +1012,11 @@ class App:
             self.q.put(("scan-reading", pages))
             started = time.time()
             limit = 120 + 60 * pages
+            folder = tempfile.mkdtemp()
+            flat = os.path.join(folder, "flat.pdf")
             try:
-                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit, auto_fill=True)
+                omr = scan2jianpu.run_audiveris(exe, path, self.scan_log, timeout=limit, auto_fill=True,
+                                                flat_pdf=flat)
             except subprocess.TimeoutExpired:
                 self.q.put(("scan-fail", f"電腦辨識太久（超過 {limit // 60} 分鐘），沒有完成。\n"
                                          "可以把這份譜傳給維護的人看看。"))
@@ -1037,7 +1043,8 @@ class App:
                     chart_missing = True
             marked = output_path(path, "-簡譜-橘框標記")
             clean = output_path(path, "-簡譜-列印用")
-            r = scan2jianpu.annotate_scan(path, marked, omr, size=options["size"],
+            source = flat if os.path.exists(flat) else path  # 照片歪的頁拉平過，標在拉平的譜上
+            r = scan2jianpu.annotate_scan(source, marked, omr, size=options["size"],
                                           blank_key_change=options["blank"], log=self.scan_log,
                                           pdf_clean=clean, chart=chart,
                                           letters=options["letters"], colored=options["colored"])
@@ -1053,14 +1060,17 @@ class App:
             self.q.put(("scan-done", (marked, clean, r, scan2jianpu.user_notes(self.scan_lines))))
         except Exception as e:
             self.q.put(("error", f"{type(e).__name__}: {e}"))
+        finally:
+            if folder:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def show_reading(self):
         """電腦辨識中：每秒更新已經等了多久"""
         sec = int(time.time() - self.reading_since)
-        per_page = "一分鐘" if self.reading_fill else "半分鐘"
+        per_page = "一分鐘" if self.reading_again else "半分鐘"
         rows = [(f"〈{self.reading_name}〉共 {self.reading_pages} 頁，每頁大約{per_page}。", "body")]
-        if self.reading_fill:
-            rows.append(("這份譜的音符是灰色小點點印的，電腦正在塗黑再認一次，要多等一些時間。", "muted"))
+        if self.reading_again:
+            rows.append((self.reading_again, "muted"))
         rows.append(("辨識完會接著標簡譜，請稍等，不要關掉視窗。", "muted"))
         self.show_status(f"電腦辨識中…已經 {sec // 60} 分 {sec % 60:02d} 秒", "busy", rows)
 

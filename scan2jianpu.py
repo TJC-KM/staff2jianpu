@@ -185,6 +185,9 @@ def straighten_pages(exe, pdf, omr, log, timeout, flat_pdf):
             straighten.swap_pages(pdf, whole, swap, flat_pdf)
             again = replace_sheets(omr, again, swap)
             used = sorted(swap)
+            again, kept = keep_clefs(omr, again, used)
+            if kept:
+                log(f"第 {straighten.page_list(kept)} 頁拉平後有譜號沒認到，照拉平前讀到的補上，請核對")
         log(f"提醒：第 {straighten.page_list(used)} 頁的照片有點歪，已經先把五線拉平，再標在拉平的頁面上")
         return again
     finally:
@@ -243,6 +246,80 @@ def replace_sheets(first, again, swap):
                 if name.startswith(f"sheet#{k + 1}/"):
                     out.writestr(name.replace(f"sheet#{k + 1}", f"sheet#{i + 1}"), new.read(name))
     return buf.getvalue()
+
+
+def keep_clefs(first, again, pages):
+    """換成拉平的頁（pages，從 0 算），有音的譜表第一個音前面沒認到譜號、拉平前同一條譜表有認到的，照拉平前的補上
+    （拉平後常常沒認到低音譜號，照其他行猜成高音譜號，整行的數字都錯）。first 是拉平前的 .omr，again 是換過頁的。
+    回傳 (補過的 .omr, 有補的頁)"""
+    old_zip, new_zip = zipfile.ZipFile(io.BytesIO(first)), zipfile.ZipFile(io.BytesIO(again))
+    fixed = {}
+    for i in pages:
+        name = f"sheet#{i + 1}/sheet#{i + 1}.xml"
+        if name not in old_zip.namelist() or name not in new_zip.namelist():
+            continue
+        data = keep_page_clefs(old_zip.read(name), new_zip.read(name))
+        if data is not None:
+            fixed[name] = data
+    if not fixed:
+        return again, []
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as out:
+        for item in new_zip.infolist():
+            out.writestr(item, fixed.get(item.filename) or new_zip.read(item.filename))
+    return buf.getvalue(), [i for i in pages if f"sheet#{i + 1}/sheet#{i + 1}.xml" in fixed]
+
+
+def pixel_sheet(xml):
+    """Sheet，座標不換成 PDF 的點，直接用 Audiveris 圖上的像素"""
+    sheet = Sheet(xml, fitz.Rect(0, 0, 1, 1))
+    sheet.sx = sheet.sy = 1.0
+    return sheet
+
+
+def keep_page_clefs(old_xml, new_xml):
+    """keep_clefs 的一頁：回傳補過的 XML，沒有要補的回傳 None。
+    同一條譜表：最上面、最下面那條線的高度都差不到 1 個線距。拉平前的譜號放在拉平後的同一個左右位置、
+    跟五線同樣的相對高度，要在這條譜表左邊 2 個線距以內、第一個音的前面"""
+    if b"<picture" not in old_xml or b"<picture" not in new_xml:
+        return None
+    old, new = pixel_sheet(old_xml), pixel_sheet(new_xml)
+    old_width = float(old.root.find("picture").get("width"))
+    width = float(new.root.find("picture").get("width"))
+    read = []  # 拉平前第一個音前面讀到的譜號：(最上面那條線, 最下面那條線, 譜號)，位置都除以圖寬
+    for el in old.root.iter("staff"):
+        if el.find("lines") is None:
+            continue
+        clefs, _ = staff_clefs(old, el)
+        if lead_clef(clefs, el, old) is None:
+            continue
+        top, bottom = staff_lines(old, el)
+        for c in old.of("clef", el.get("id")):
+            if bounds(c)[0] == clefs[0][0]:
+                read.append((top / old_width, bottom / old_width, c))
+                break
+    page = FilledPage(new.root, width)
+    for el in new.root.iter("staff"):
+        heads = new.of("head", el.get("id"))
+        if el.find("lines") is None or not el.get("left") or not heads:
+            continue
+        if lead_clef(staff_clefs(new, el)[0], el, new) is not None:
+            continue
+        top, bottom = staff_lines(new, el)
+        sp = (bottom - top) / 4
+        first = min(bounds(h)[0] for h in heads)
+        for old_top, old_bottom, c in read:
+            if abs(old_top * width - top) >= sp or abs(old_bottom * width - bottom) >= sp:
+                continue
+            x, y, w, h = (v / old_width for v in bounds(c))
+            if not float(el.get("left")) - 2 * sp <= x * width < first:
+                continue
+            page.put(dict(x=x, y=top / width + y - old_top, w=w, h=h, xml=ET.tostring(c)))
+            break
+    if not page.changed:
+        return None
+    fix_references(new.root, set(), {}, page.next_id - 1)
+    return ET.tostring(new.root, encoding="utf-8", xml_declaration=True)
 
 
 def audiveris_once(exe, src, timeout):

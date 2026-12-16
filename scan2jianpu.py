@@ -50,6 +50,8 @@ CANCEL_GAP = 2.5  # 行頭調號離譜號超過這麼多線距、中間又有直
 # 調號第一個記號的位置（Audiveris 的 pitch，0 是中間那條線、往上是負的）：(是不是低音譜號, 升 1／降 -1)
 FIRST_ALTER = {(False, 1): -4, (False, -1): 0, (True, 1): -2, (True, -1): 2}
 BLANK_RUN = 2  # 連續幾行以內整行沒讀到調號、前後行又是同一個調，就當成沒讀到，照前後行（不當成轉回 C 大調）
+BASS_BELOW = 5.0  # 低音譜號的下緣比最上面那條線低這麼多線距（最下面那條線是 4）、又沒把握：是高音譜號的下半截認錯
+KEY_FROM = 2.8  # 沒認到高音、低音譜號時，行頭調號從五線開頭往右這麼多線距開始找（一般譜號的寬度）
 RING = (1.0, 0.5, 0.0)  # 圈沒把握的音：橘色
 NOTICE = "掃描辨識的簡譜，可能有錯，請對照五線譜確認；橘色圈、橘色框起來的地方最沒把握。"
 NOTICE_CLEAN = "掃描辨識的簡譜，可能有錯，請對照五線譜確認。"
@@ -778,6 +780,8 @@ def staff_clefs(sheet, staff_el):
     """這條譜表的譜號 [(x, 譜號)]，回傳第二個值是去掉了幾個 Audiveris 多半認錯的譜號：
     - 低音譜號的上緣比最上面那條線低 1.4 個線距以上、Audiveris 又沒把握（低於 0.8）：真的低音譜號貼著最上面那條線，
       這種多半是把高音譜號認錯
+    - 低音譜號的下緣超出最下面那條線 1 個線距以上（BASS_BELOW）、又沒把握：真的低音譜號不會伸到最下面那條線外面，
+      這種是把高音譜號的下半截認成低音（上緣在正常範圍，上一條擋不到）
     - 第一個音前面有兩個以上譜號：只留 Audiveris 最有把握的那個（另一個多半是拍號、調號認錯）"""
     top, bottom = staff_lines(sheet, staff_el)
     sp = (bottom - top) / 4
@@ -789,7 +793,8 @@ def staff_clefs(sheet, staff_el):
         x, y, w, h = bounds(c)
         name = clef_name(c)
         grade = float(c.get("ctx-grade") or c.get("grade") or 0)
-        if name == "bass" and (y * sheet.sy - top) / sp > 1.4 and grade < 0.8:
+        if name == "bass" and grade < 0.8 and ((y * sheet.sy - top) / sp > 1.4
+                                               or ((y + h) * sheet.sy - top) / sp > BASS_BELOW):
             continue
         item = (x * sheet.sx, name, grade)
         if x < first:
@@ -922,6 +927,35 @@ def cancel_before_key(sheet, staff_el, limit, ink):
     if x - clef_right < CANCEL_GAP * sp:
         return False
     return has_upright(ink, clef_right + 0.2 * sp, x - 0.2 * sp, top - 0.5 * sp, bottom + 0.5 * sp, 1.8 * sp)
+
+
+def key_marks(sheet, staff_el, ink):
+    """行頭譜號和第一個音之間有沒有直的筆畫（升降記號的直線）：Audiveris 整行沒讀到調號時，看譜上是不是真的有印。
+    從高音、低音譜號裡最右邊那個的右邊開始看；沒有這兩種譜號（剪貼的譜常把譜號、調號認成把握很低的 C 譜號），
+    從五線開頭往右 KEY_FROM 個線距（一般譜號的寬度）開始看。拍號的範圍不算。沒有音符就當成看不到"""
+    sid = staff_el.get("id")
+    xs = [bounds(el)[0] * sheet.sx for t in ("head", "rest") for el in sheet.of(t, sid)]
+    if not xs:
+        return False
+    first = min(xs)
+    top, bottom = staff_lines(sheet, staff_el)
+    sp = (bottom - top) / 4
+    clefs = [c for c in sheet.of("clef", sid) if bounds(c)[0] * sheet.sx < first
+             and (c.get("shape") or "").startswith(("G_CLEF", "F_CLEF"))]
+    if clefs:
+        cx, _, cw, _ = bounds(max(clefs, key=lambda c: bounds(c)[0]))
+        start = (cx + cw) * sheet.sx + 0.2 * sp
+    else:
+        left = min(float(p.get("x")) for p in staff_el.find("lines").find("line").findall("point")) * sheet.sx
+        start = left + KEY_FROM * sp
+    spans = [[start, first - 0.3 * sp]]
+    for tag in ("time-whole", "time-pair"):
+        for t in sheet.of(tag, sid):
+            tx, _, tw, _ = bounds(t)
+            a, b = tx * sheet.sx - 0.2 * sp, (tx + tw) * sheet.sx + 0.2 * sp
+            spans = [part for s0, s1 in spans for part in ([s0, min(s1, a)], [max(s0, b), s1])]
+    return any(has_upright(ink, s0, s1, top - 1.5 * sp, bottom + 0.5 * sp, 1.8 * sp)
+               for s0, s1 in spans if s1 - s0 > 0.5 * sp)
 
 
 def has_upright(ink, x0, x1, y0, y1, length):
@@ -1406,15 +1440,19 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 blank_run = None
             else:
                 key, note = line_key(sheet, every, limit, prev_key, prev_courtesy, cancelled)
+            # 整行每條有音符的譜表，行頭都看得到升降記號：譜上有印調號，只是 Audiveris 沒讀到
+            marked = blank and all(key_marks(sheet, s, ink) for s in every if sheet.of("head", s.get("id")))
             if blank_run:
                 blank_run["rows"].append((where, line, limit))
+                blank_run["marked"] = blank_run["marked"] and marked
             elif line and blank and key[1] == NO_KEY[2] and not prev_courtesy:
                 # 整行沒讀到調號被當成轉回 C 大調：先記著，下一行讀到原本的調就改回來（BLANK_RUN）
                 if prev_key is not None and prev_key[1] != NO_KEY[2] and note:
-                    blank_run = {"before": prev_key, "rows": [(where, line, limit)], "notes": [f"{where}：{note}"]}
+                    blank_run = {"before": prev_key, "rows": [(where, line, limit)], "notes": [f"{where}：{note}"],
+                                 "marked": marked}
                     note = None
                 elif prev_key is None and intro_key is not None and intro_key[1] != NO_KEY[2]:
-                    blank_run = {"before": intro_key, "rows": [(where, line, limit)], "notes": []}
+                    blank_run = {"before": intro_key, "rows": [(where, line, limit)], "notes": [], "marked": marked}
             if note and line:  # 沒有人聲的行（鋼琴、前奏）不標數字，調號的紀錄不寫
                 log(f"{where}：{note}")
             for st, read in set_line_key(line, key, limit):
@@ -1425,8 +1463,9 @@ def annotate_scan(pdf_in, pdf_out, omr_bytes, size=8.0, vocal_override=None, bla
                 prev_key = at(line[0].keys, line[0].x1, NO_KEY)[1:]
             elif prev_key is None:
                 intro_key = key
-            if blank_run and (len(blank_run["rows"]) > BLANK_RUN or prev_key[1] != NO_KEY[2]):
-                # 太多行都沒讀到調號、或行中間又換了調：當成真的轉回 C 大調
+            if blank_run and ((len(blank_run["rows"]) > BLANK_RUN and not blank_run["marked"])
+                              or prev_key[1] != NO_KEY[2]):
+                # 太多行都沒讀到調號（每一行行頭都看得到升降記號的不算）、或行中間又換了調：當成真的轉回 C 大調
                 for msg in blank_run["notes"]:
                     log(msg)
                 blank_run = None

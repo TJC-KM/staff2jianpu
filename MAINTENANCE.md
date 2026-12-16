@@ -13,7 +13,7 @@
 | 存檔服務 | Google Apps Script 專案「五線譜加簡譜 存檔」，擁有者是負責人的個人 Google 帳號（`clasp login` 登入的那個） |
 | 掃描收件服務 | Google Apps Script 專案「五線譜加簡譜-掃描收件」，擁有者同上（見下面「掃描的譜排隊處理」） |
 | 派工記錄 | Google 試算表「五線譜轉簡譜派工記錄」（共用雲端硬碟 #資訊股） |
-| 處理掃描譜的電腦 | 負責人的筆電，工作排程器「Staff2Jianpu_ScanQueue」 |
+| 處理掃描譜的電腦 | 負責人的電腦（不關機；2026-12-16 從筆電搬過來），工作排程器「Staff2Jianpu_ScanQueue」，跑排程專用的資料夾 `09.Staff2Jianpu-queue`（見「掃描的譜排隊處理」） |
 
 | 項目 | 怎麼做 | 沒做／做錯會怎樣 |
 |---|---|---|
@@ -73,7 +73,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 | 項目 | 現在 | 交接時 | 沒交接會怎樣 |
 |---|---|---|---|
 | 存檔服務、掃描收件服務 | 負責人的個人 Google 帳號部署（執行身分「我」） | 照教會規則改成用教會帳號建立、部署，照「存檔服務」「掃描的譜排隊處理 → 第一次設定」重新設定，`SAVE_URL`（`index.html`、`app_gui.py`）、`SCAN_URL`（`index.html`）換新網址，桌面版發新版。舊的存檔服務先留著，等大家的桌面版都更新了再刪 | 負責人的帳號停用、或被移出共用雲端硬碟 → 存譜**靜默**停止，掃描的譜送不出去 |
-| 處理掃描譜的電腦、寄信 | 負責人的筆電（工作排程器）、負責人的個人 Gmail | 在接手人的電腦照「掃描的譜排隊處理 → 第一次設定」做，寄信換成接手人或教會的帳號；舊筆電的排程拿掉（`tools\setup_scan_task.ps1 -Remove`） | 舊筆電關機或排程停了 → 譜一直「待處理」（**靜默**） |
+| 處理掃描譜的電腦、寄信 | 負責人的電腦（工作排程器）、負責人的個人 Gmail | 在接手人的電腦照「掃描的譜排隊處理 → 第一次設定」做，寄信換成接手人或教會的帳號；舊電腦的排程拿掉（`tools\setup_scan_task.ps1 -Remove`） | 舊電腦關機或排程停了 → 譜一直「待處理」（**靜默**） |
 | 「02.詩譜」資料夾、派工記錄試算表 | 教會的共用雲端硬碟 | 把接手人加進共用雲端硬碟 | 看不到存下來的譜和派工記錄 |
 | 網址 jianpu.liming-tjc.org | Cloudflare 的 DNS | 平常不用動，要動時見上面「帳號與部署」 | — |
 | LINE 回覆 | 小幫手（另一個專案）試算表的 Users、Schedule 分頁 | 小幫手的維護人不變就不用動。新使用者 Users 的 B 欄要有人改成本名（見「掃描的譜排隊處理」） | 用本名找不到人，只能用 Email 收 |
@@ -138,13 +138,13 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 
 ## 掃描的譜排隊處理（網頁送件、電腦處理） [維護]
 
-網頁的「慢速：1～2 小時（試用）」（掃描或拍照的 PDF，點這張卡片才顯示收件資料）：使用者先選用 LINE 小幫手、Email 或兩個都要收，填對應的名字（含姓氏）、Email，再送出掃描的 PDF，負責人的筆電定時處理、回覆。網頁只送選的那一種（選 LINE 就不送 Email 欄，反過來也一樣），收件服務照收到的欄位決定怎麼回。
+網頁的「慢速：1～2 小時（試用）」（掃描或拍照的 PDF，點這張卡片才顯示收件資料）：使用者先選用 LINE 小幫手、Email 或兩個都要收，填對應的名字（含姓氏）、Email，再送出掃描的 PDF，負責人的電腦定時處理、回覆（2026-12-16 從筆電搬到一台不關機的電腦）。網頁只送選的那一種（選 LINE 就不送 Email 欄，反過來也一樣），收件服務照收到的欄位決定怎麼回。
 2026-12-03 負責人決定：不架伺服器、不走 IIS，「用我這台電腦處裡，但不走IIS，用每六小時排程執行」，同一天註冊排程時改成每 1 小時；回覆 Email、LINE「兩個都要」；每一份記在一份 Google 試算表，不把資訊塞在檔名。同一天改成標好的譜分兩份，負責人原話：「一份標記橘框(原本邏輯)，一份不要標記橘框，讓user印出來手動填寫」，所以信也兩封、LINE 也兩則。同一天把收件方式改成先選再填，負責人原話：「可能要明確一點Line或Email或都傳，用填名字感覺不夠明顯，容易讓user都填而收到兩份」。
 
 1. 網頁把 PDF 送到**掃描收件服務**（`gas-scan/Code.js`），原檔存到「02.詩譜/加工回覆區」，派工記錄加一列「待處理」。填了名字的，當場到小幫手的 Users 分頁找人，找不到就告訴使用者
-2. 筆電的工作排程器每小時跑 `scan_queue.py run`：帶鑰匙向收件服務領最早的一份，用 Audiveris 辨識、`scan2jianpu.py` 標簡譜
+2. 處理的電腦的工作排程器每小時跑 `scan_queue.py run`：帶鑰匙向收件服務領最早的一份，用 Audiveris 辨識、`scan2jianpu.py` 標簡譜
 3. 標好的譜有兩份，一起傳回收件服務：「原檔名-簡譜-橘框標記.pdf」（要核對的地方有橘色圈、橘色框）和「原檔名-簡譜-列印用.pdf」（沒有橘色記號，給人印出來手寫）。兩份都存到「加工回覆區」、開「知道連結的人可檢視」，派工記錄改成「完成」。要 LINE 回覆的，在小幫手試算表的 Schedule 分頁加兩列文字訊息（狀態 pending、人名欄留空），小幫手 30 分鐘內發出兩則下載連結。小幫手的程式不用改
-4. 要 Email 回覆的，筆電用 Gmail 寄兩封，橘框標記、列印用各一封，各附一份（18 MB 以上只給連結），結果記到「Email 回覆」
+4. 要 Email 回覆的，處理的電腦用 Gmail 寄兩封，橘框標記、列印用各一封，各附一份（18 MB 以上只給連結），結果記到「Email 回覆」
 5. 標不出來（Audiveris 認不出、沒讀到人聲、出錯）記「失敗」，一樣用 LINE、Email 通知
 
 | 項目 | 內容 | 沒設定／做錯會怎樣 |
@@ -155,17 +155,18 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 | 派工記錄 | 試算表的第一個分頁，一份譜一列：編號、收件時間、原檔名、原檔、回覆方式、Email、LINE 姓名、LINE 編號、設定（例「數字 8 點、轉調前後留白、附對照圖、寫英文字、彩色」，電腦照這欄標；沒勾對照圖就沒有「附對照圖」，沒選英文字、彩色就沒有那兩個詞，標藍色數字）、狀態（待處理／處理中／完成／失敗）、開始處理、處理次數、處理完成時間、標好的譜（橘框標記那份）、列印用的譜、結果摘要、Email 回覆、LINE 回覆、備註。標題列沒有的話程式會自己補（2026-12-03 加的「列印用的譜」補在最後面，可以自己拖到「標好的譜」旁邊） | 欄位可以調順序、可以加別的欄。🚨 改了標題的字 → 程式找不到那一欄，會在最後面補一欄新的，舊的那欄**靜默**不再更新。🚨 這份試算表「知道連結的人可檢視」（跟著共用雲端硬碟），裡面有 Email 和姓名，連結不要外流 |
 | 加工回覆區 | 「02.詩譜」底下的資料夾，原檔和標好的譜（「原檔名-簡譜-橘框標記.pdf」「原檔名-簡譜-列印用.pdf」；2026-12-03 以前只有一份「原檔名-簡譜.pdf」）都放這裡，沒有會自己建 | 擁有者被移出共用雲端硬碟 → 送出失敗 |
 | LINE 回覆 | 小幫手試算表：Users 分頁 A 欄 userId、B 欄名稱（完全相同才算，不分大小寫、空白不算；同名兩位以上不收），寫進 Schedule 分頁前 8 欄。新的人要先加小幫手好友、傳任何訊息（貼圖也可以），小幫手才會記進 Users，B 欄是當時的 LINE 名稱；🔧 負責人再手動把 B 欄改成本名（含姓氏），網頁上是填本名 | 🚨 小幫手的 Schedule 欄位順序改了 → 寫進去的列格式不對，**靜默**發不出去。小幫手的排程停了 → 那一列一直是 pending。使用者封鎖了小幫手 → 收不到。沒加小幫手、沒傳過訊息 → Users 沒有這個人，網頁請使用者先加好友傳貼圖，或改用 Email 收。B 欄還沒改成本名 → 用本名找不到，有填 Email 只寄 Email，沒填就不收 |
-| Audiveris 🔧 | 處理的電腦要裝 Audiveris（見下面「掃描的譜（試作中）→ 準備」）。2026-12-03 筆電上是解開在 `Downloads\audiveris-5.11.0`、沒有安裝。排程腳本會依序找環境變數 `AUDIVERIS`、預設安裝位置、下載資料夾裡的 `audiveris-*`，也可以用 `-Audiveris` 指定；手動跑 `scan_queue.py run`、`check` 時加 `--audiveris <路徑>` | 找不到 → 紀錄檔寫「找不到 Audiveris，這次不領工作」，譜一直「待處理」，使用者那邊**靜默**等不到 |
-| Python 套件 | repo 的 `.venv`，另外要 `pip install keyring`（只有這台電腦要，不放進 `requirements.txt`，那是桌面版打包用的） | `scan_queue.py` 打不開 |
-| 排程 🔧 | 工作排程器「Staff2Jianpu_ScanQueue」，用 `tools/setup_scan_task.ps1` 註冊：預設每 1 小時（`-Hours 6` 改成每 6 小時，`-Remove` 拿掉），錯過的開機後補跑，要登入這個 Windows 帳號才會跑。Audiveris 的位置寫在排程的參數裡，Audiveris 搬家、換版本要重跑一次腳本。跑的時候不會跳出視窗：Python 用 pythonw，Audiveris.exe 是主控台程式，用不開視窗的方式啟動（`run_audiveris` 的 `CREATE_NO_WINDOW`） | 沒註冊或被停用 → 沒人處理，譜一直「待處理」（**靜默**） |
-| 寄信帳號 🔧 | 負責人的個人 Gmail，跟電池監控專案（BatteryMonitor）同一個帳號、同一組應用程式密碼（2026-12-03 負責人決定）。收件人看得到這個 Gmail 地址，回信會回到負責人的信箱。用 `scan_queue.py setup-mail --from-json <電池專案的 email_config.json>` 匯入；要換別的帳號：帳號開兩步驟驗證，到 Google 帳戶「安全性 → 應用程式密碼」產生一組，跑 `setup-mail` 手動輸入。兩種都會先試登入才存 | 沒設定 → 「Email 回覆」寫「寄信失敗…」，LINE 照常。🚨 在 Google 帳戶撤銷這組應用程式密碼 → 這裡和電池專案**一起**寄不出去 |
+| Audiveris 🔧 | 處理的電腦要裝 Audiveris（見下面「掃描的譜（試作中）→ 準備」）。沒有安裝，是解開放在 `Downloads\audiveris-5.11.0\app\Audiveris\`（2026-12-03 筆電、2026-12-16 現在這台都這樣放），不要刪。排程腳本會依序找環境變數 `AUDIVERIS`、預設安裝位置、下載資料夾裡的 `audiveris-*`，也可以用 `-Audiveris` 指定；手動跑 `scan_queue.py run`、`check` 時加 `--audiveris <路徑>` | 找不到 → 紀錄檔寫「找不到 Audiveris，這次不領工作」，譜一直「待處理」，使用者那邊**靜默**等不到 |
+| 排程專用的資料夾 🔧 | 處理的電腦也用來改程式、跑測試，所以排程不跑開發用的資料夾，另外 clone 一份 `09.Staff2Jianpu-queue`（跟開發用的 `09.Staff2Jianpu` 放在同一層；2026-12-16 負責人決定）。程式推上 GitHub 之後，在這份 `git pull`，下一次排程才用新版。這份的推送關掉了（push 網址設成「不能從排程資料夾推送」），不要在這裡改程式 | 推上去了沒 pull → 排程還是跑舊版（**靜默**）。排程跑開發用的資料夾 → 改到一半、跑測試把程式暫時換掉（`git stash`）時剛好排程，就用到不完整的程式 |
+| Python 套件 | 排程資料夾的 `.venv`，套件版本跟開發用的一樣（用開發那份的 `pip freeze` 裝：PyMuPDF 1.26.3、verovio 6.4.1、keyring，不用 velopack）。keyring 只有處理的電腦要，不放進 `requirements.txt`（那是桌面版打包用的） | `scan_queue.py` 打不開 |
+| 排程 🔧 | 工作排程器「Staff2Jianpu_ScanQueue」，用 `tools/setup_scan_task.ps1` 註冊：預設每 1 小時（`-Hours 6` 改成每 6 小時，`-Remove` 拿掉），錯過的開機後補跑，要登入這個 Windows 帳號才會跑（重開機後要有人登入；建議打開 Windows「設定 → 帳戶 → 登入選項」的「更新或重新啟動後，使用我的登入資訊自動完成設定」，更新重開後會自己登入再鎖住螢幕）。Audiveris 的位置寫在排程的參數裡，Audiveris 搬家、換版本要重跑一次腳本。跑的時候不會跳出視窗：Python 用 pythonw，Audiveris.exe 是主控台程式，用不開視窗的方式啟動（`run_audiveris` 的 `CREATE_NO_WINDOW`） | 沒註冊或被停用 → 沒人處理，譜一直「待處理」（**靜默**）。重開機（Windows 更新、停電）後沒人登入 → 一樣不跑（**靜默**） |
+| 寄信帳號 🔧 | 負責人的個人 Gmail，跟電池監控專案（BatteryMonitor）同一個帳號、同一組應用程式密碼（2026-12-03 負責人決定）。電池專案以後可能不在了，這組密碼照樣給這裡用，不另外新增一組（2026-12-16 負責人決定）。收件人看得到這個 Gmail 地址，回信會回到負責人的信箱。用 `scan_queue.py setup-mail --from-json <電池專案的 email_config.json>` 匯入；要換別的帳號：帳號開兩步驟驗證，到 Google 帳戶「安全性 → 應用程式密碼」產生一組，跑 `setup-mail` 手動輸入。兩種都會先試登入才存。🚨 帳號或應用程式密碼打錯時，`setup-mail` 會說「連不到 Gmail：Connection unexpectedly closed」，不是網路問題（Gmail 回了密碼不對就切斷連線，程式再換一種方式登入時才發現斷線；2026-12-16 換電腦時遇到）：帳號要打完整的 `@gmail.com`、密碼要用應用程式密碼 | 沒設定 → 「Email 回覆」寫「寄信失敗…」，LINE 照常。🚨 在 Google 帳戶撤銷這組應用程式密碼 → 這裡和電池專案**一起**寄不出去 |
 | 鑰匙、密碼存哪 | 這台電腦的 Windows 認證管理員，名稱 `staff2jianpu-scan`（url、key、smtp_user、smtp_pass），不寫進任何檔案 | 換電腦要重新設定（見下面） |
 | 上限 | 每人每天 3 份、全部每天 20 份、一份 20 MB（`gas-scan/Code.js` 最上面的常數）；一次排程最多處理 10 份（`--max`） | 超過的當場告訴使用者，不收 |
 | 卡住 | 「處理中」超過 3 小時沒回報（處理到一半關機），下次重新給；第 3 次領到就當失敗、通知使用者。Audiveris 超過「2 分鐘＋每頁 1 分鐘」就停掉、當失敗 | — |
 
 ### 第一次設定 🔧
 
-在 repo 資料夾開 PowerShell：
+先準備排程專用的資料夾（見上表）：`git clone https://github.com/TJC-KM/staff2jianpu.git 09.Staff2Jianpu-queue`，進去 `git remote set-url --push origin 不能從排程資料夾推送`；照上表建 `.venv`，照下面「移調模式」的 homr 建 `.venv-homr`（開發那份已經下載的模型可以複製過來）。以下都在排程資料夾開 PowerShell：
 
 1. 授權：`cd gas-scan`、`clasp open-script` 打開編輯器，上方選 `authorize` → 執行 → 允許
 2. 設定收件服務（產生鑰匙、寫進指令碼屬性；第一次設定時收件服務直接收下這把鑰匙）：
@@ -178,9 +179,10 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 
 - 看處理到哪：派工記錄試算表；電腦上的紀錄檔 `%LOCALAPPDATA%\Staff2Jianpu\scan_queue.log`
 - 不等排程馬上處理：`Start-ScheduledTask -TaskName Staff2Jianpu_ScanQueue`，或直接跑 `.venv\Scripts\python -X utf8 scan_queue.py run --audiveris <路徑>`（Audiveris 有安裝在預設位置就不用加）
+- 🔧 程式改好推上 GitHub 之後：在排程資料夾跑 `git pull`，下一次排程就用新版。套件版本有換（例如 PyMuPDF、verovio），排程資料夾的 `.venv` 也要跟著裝
 - 重做一份：那一列的「狀態」改回「待處理」、「處理次數」清空，下次排程就會再做（會再傳一次 LINE、Email）
 - 「Email 回覆」寫寄信失敗、或「完成」了卻是空白（傳回標好的譜時斷線）：從「標好的譜」「列印用的譜」的連結下載，手動寄給使用者
-- 換電腦：新電腦照「第一次設定」做。第 2 步會說「鑰匙不對」（收件服務還記著舊電腦的鑰匙）：到 Apps Script 編輯器「專案設定 → 指令碼屬性」刪掉 `KEY`，再跑一次
+- 換電腦：先在舊電腦拿掉排程（`tools\setup_scan_task.ps1 -Remove`），新電腦照「第一次設定」做（收件服務已經授權過、指令碼屬性除了 `KEY` 都還在，第 1 步跳過，第 2 步只要給 `--url`）。第 2 步會說「鑰匙不對」（收件服務還記著舊電腦的鑰匙）：到 Apps Script 編輯器「專案設定 → 指令碼屬性」刪掉 `KEY`，再跑一次
 - 換鑰匙：`setup-service --url <網址> --new-key`
 - 被亂送、要暫停：刪掉部署（`clasp undeploy`，網頁會顯示送出失敗），或 `tools\setup_scan_task.ps1 -Remove` 停掉排程（還是收得到，只是不處理）
 - 改收件服務的程式：在 `gas-scan/` 裡 `clasp push`，再 `clasp redeploy <部署 ID> --description "說明"`（網址不變；部署 ID 用 `clasp deployments` 查）。設定都在指令碼屬性，`gas-scan/` 沒有 `config.js`，換電腦 `clasp push` 不會蓋掉設定
@@ -194,18 +196,18 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 同一天負責人：「怎麼只有降半音、降全音？應該要降N個半音、升N個半音」→ 升、降各 1～6 個半音（升 6 和降 6 是同一個調，只差一個八度）；網頁先選升降、再點數字；名稱一律寫「幾個半音」（這三樣都是負責人選的），桌面版 v1.15 的說明跟著改。
 
 1. 網頁把 PDF 送到**掃描收件服務**（跟掃描的譜同一個 `SCAN_URL`），多帶 `transpose`（升為正、降為負，-6～6；其他數字當成一般的掃描譜），不帶數字大小、顏色這些寫簡譜的設定。派工記錄「設定」欄寫「移調：降 2 個半音」「移調：升 3 個半音」（2026-12-09 晚上以前送的寫「移調：降半音」「移調：降全音」，照樣讀得懂），跟掃描的譜排同一個隊伍、一起算每天的份數
-2. 筆電排程跑 `scan_queue.py run` 領到這種工作，走 `handle_transpose()`（不走 `scan2jianpu.py`）：
+2. 處理的電腦排程跑 `scan_queue.py run` 領到這種工作，走 `handle_transpose()`（不走 `scan2jianpu.py`）：
    - `omr_merge.recognize()`：Audiveris 匯出 MusicXML，homr 一頁一頁認（`homr_pages.py`，用 `.venv-homr` 的 Python），照試驗的 `dual.py` 合在一起：Audiveris 當底，行數、小節數對得上的行換成 homr 的音，自動檢查（女聲寫到男聲那行、誤認的三連音、換拍號），兩邊讀得不一樣、長度不對的小節音標紅（只有改錯音頁看得到）
    - Audiveris 只要有一頁認不出來（沒有譜的頁、找不到譜線），整份都不匯出（2026-12-11 開關測試：32 份圖片譜有 6 份這樣），以前這種譜整份失敗。現在改成一頁一頁再認一次（`audiveris_mxl()`，負責人 2026-12-11 決定加這個退路；整份認得出來的譜照原本，不受影響）：認得出來的頁一頁當一首，認不出來的頁跳過，換好調的譜第一頁用紅字、Email、派工記錄的「結果摘要」寫「原稿第 N 頁電腦認不出樂譜，沒有換調」（`skipped_note()`）。LINE 的字是收件服務組的，沒寫這句，要看譜上的紅字
    - 照片拍歪的頁（2026-12-13 加，`flat_run()`）：第一次認完，有歪的頁就把五線拉平、整份再認一次，比較好才用（`flat_score_better()`）：先看有沒有匯出，再看認成幾首（歪的時候 Audiveris 會把一首拆成好幾首），一樣就一頁一頁比（`flat_change()`），變好的頁比變差的多才用；一樣多就要整份有把握的符頭多一成以上，不然用原本的。用了拉平的，homr 也認拉平的那一份。整份都匯不出來才走上面一條一頁一頁認。沒有歪的頁的譜照原本只認一次。拉平的做法見「掃描的譜（試作中）」原理第 12 項
    - `transpose2jianpu.make(..., jianpu=False)`：整份換調（每段調號各自挑升降最少的寫法，一樣多取降記號：`target_fifths()`；音名移幾個字母照調號的變化算：調號每多一個升記號，音名往上 4 個字母；臨時記號照新調號重算，移完是重升、重降的換成好讀的同音）、清掉誤認的記號、Verovio 排版、PyMuPDF 轉 PDF（縮成 A4 寬）。`jianpu=True` 時再從 MusicXML 算出簡譜，寫在人聲（只有一條譜表的聲部）上下方（命令列預設、舊的改錯音連結用；畫數字借用 `staff2jianpu.py` 的函式，不改它）
 3. 傳回收件服務：「原檔名-降2個半音.pdf」存到「加工回覆區」、開連結；辨識好的原調譜存成「原檔名-原調譜.json」（不開連結），產生一把 64 碼的改譜鑰匙，記在派工記錄的「原調譜」「改譜鑰匙」欄。LINE 一則（下載連結＋改錯音連結），Email 一封（附譜＋改錯音連結）
-4. 改錯音頁 `edit.html#<改譜鑰匙>`：打開時向收件服務 `GET ?score=<鑰匙>` 拿原調譜和設定（`doGet`，鑰匙對得上才給）。改的內容只記在使用者的瀏覽器（localStorage）。按「做新的譜」：`edit-worker.js` 用 Pyodide 跑同一份 `transpose2jianpu.py` 移調，`edit.html` 用 Verovio（JS 版）排版，再回 Pyodide 轉 PDF，下載或分享。全部在瀏覽器裡，不經過筆電、不存雲端。收件服務回的 `jianpu` 是 `false` 才不寫簡譜：改成兩個模式之前送的移調譜（「設定」寫「先降半音、數字 8 點…」），做新的譜照舊會寫簡譜
+4. 改錯音頁 `edit.html#<改譜鑰匙>`：打開時向收件服務 `GET ?score=<鑰匙>` 拿原調譜和設定（`doGet`，鑰匙對得上才給）。改的內容只記在使用者的瀏覽器（localStorage）。按「做新的譜」：`edit-worker.js` 用 Pyodide 跑同一份 `transpose2jianpu.py` 移調，`edit.html` 用 Verovio（JS 版）排版，再回 Pyodide 轉 PDF，下載或分享。全部在瀏覽器裡，不經過處理的電腦、不存雲端。收件服務回的 `jianpu` 是 `false` 才不寫簡譜：改成兩個模式之前送的移調譜（「設定」寫「先降半音、數字 8 點…」），做新的譜照舊會寫簡譜
 
 | 項目 | 內容 | 沒設定／做錯會怎樣 |
 |---|---|---|
-| homr 🔧 | 筆電上 repo 的 `.venv-homr`（不進 git，約 460 MB）：`py -3.14 -m venv .venv-homr`、`.venv-homr\Scripts\pip install -r requirements-homr.txt`（homr 0.7.1，版本照試驗驗過的鎖定）。第一次認譜時從 homr 的 GitHub 下載模型（約 150 MB，存在 `.venv-homr` 裡；`homr_pages.py` 的 `download_weights`）。也可以用環境變數 `HOMR_PYTHON` 指到別處的 Python | 沒有 → 只用 Audiveris，紀錄檔寫「沒有 homr，只用 Audiveris」，錯音比較多，使用者那邊**靜默**（照樣收到譜） |
-| Verovio 🔧 | 筆電的 `.venv` 要 `pip install verovio==6.4.1`（只有這台電腦要，不放進 `requirements.txt`）。改錯音頁用的 JS 版寫在 `edit.html` 最下面（`CDN`） | 沒裝 → 移調的工作失敗「處理時發生錯誤」。🚨 兩邊版本不一樣 → 筆電做的跟改錯音頁做的排版不一樣，**靜默** |
+| homr 🔧 | 處理的電腦上排程資料夾的 `.venv-homr`（不進 git，約 460 MB）：`py -3.14 -m venv .venv-homr`、`.venv-homr\Scripts\pip install -r requirements-homr.txt`（homr 0.7.1，版本照試驗驗過的鎖定）。第一次認譜時從 homr 的 GitHub 下載模型（約 150 MB，存在 `.venv-homr` 裡；`homr_pages.py` 的 `download_weights`）。也可以用環境變數 `HOMR_PYTHON` 指到別處的 Python | 沒有 → 只用 Audiveris，紀錄檔寫「沒有 homr，只用 Audiveris」，錯音比較多，使用者那邊**靜默**（照樣收到譜） |
+| Verovio 🔧 | 處理的電腦的 `.venv` 要 `pip install verovio==6.4.1`（只有這台電腦要，不放進 `requirements.txt`）。改錯音頁用的 JS 版寫在 `edit.html` 最下面（`CDN`） | 沒裝 → 移調的工作失敗「處理時發生錯誤」。🚨 兩邊版本不一樣 → 處理的電腦做的跟改錯音頁做的排版不一樣，**靜默** |
 | 派工記錄 | 多兩欄「原調譜」「改譜鑰匙」，沒有會補在最後面；「設定」欄裡的「降 N 個半音」「升 N 個半音」（舊的「降半音」「降全音」）是電腦判斷要不要移調、移多少的依據，有沒有「數字 N 點」決定改錯音頁要不要寫簡譜 | 🚨 改了這兩欄標題的字 → 改錯音頁**靜默**找不到譜。🚨 改譜鑰匙等於密碼：拿到網址就看得到原調譜（只有譜，沒有姓名、Email）。派工記錄「知道連結的人可檢視」，裡面的鑰匙也看得到，連結不要外流 |
 | 原調譜檔 | 「加工回覆區」的「原檔名-原調譜.json」：一份譜認成好幾首時，一首一個 MusicXML | 刪掉 → 改錯音頁顯示「譜打不開」，那份譜就不能改了（換好調的譜照樣能下載） |
 | 改錯音頁的網址 | `gas-scan/Code.js` 的 `EDIT_PAGE`（`https://jianpu.liming-tjc.org/edit.html`）；`edit.html` 也有一份 `SCAN_URL`，換部署時跟 `index.html` 一起換 | `edit.html` 的 `SCAN_URL` 沒換 → 改錯音頁打不開譜 |
@@ -273,7 +275,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 `scan2jianpu.py`：掃描、拍照的譜沒有音符資料，先用 **Audiveris**（免費的樂譜辨識程式）認出每個符頭的位置和高低，再用 `staff2jianpu.py` 的算法算簡譜，數字直接標在**原本的掃描頁**上，跟詩班手上那份一模一樣。
 
 - 另一支程式，不改 `staff2jianpu.py`，只借用它算簡譜、分聲部、擺數字的函式。🚨 所以改了 `staff2jianpu.py` 裡這些函式（`assign_voices`、`jianpu`、`draw_row`、`match_line_break_ties`…），這支也會跟著變
-- Audiveris 是 Java 程式，瀏覽器跑不了。網頁上**另外做一個按鈕**「選擇掃描的 PDF 檔送出」（照負責人的決定，不塞進原本的「選擇 PDF 檔」），送出後由負責人的筆電排程處理，見上面「掃描的譜排隊處理」。桌面版 v1.2 起把 Audiveris 一起打包，在使用者自己的電腦上跑（見上面「帳號與部署」）
+- Audiveris 是 Java 程式，瀏覽器跑不了。網頁上**另外做一個按鈕**「選擇掃描的 PDF 檔送出」（照負責人的決定，不塞進原本的「選擇 PDF 檔」），送出後由負責人的電腦排程處理，見上面「掃描的譜排隊處理」。桌面版 v1.2 起把 Audiveris 一起打包，在使用者自己的電腦上跑（見上面「帳號與部署」）
 - **先不架伺服器**（2026-12-03 負責人決定）：網頁版選了 PDF 本來就會存一份到「02.詩譜」，掃描的譜由維護的人在自己電腦上跑這支程式，標好再交給詩班。實際用一陣子、看詩班的反應再決定要不要架。同一天改成網頁收件、筆電每小時排程處理（還是不架伺服器）
   - 那時想過的方案（費用是粗估，沒在伺服器上測過）：Cloudflare Containers（Workers 付費方案每月 5 美元，內含額度約夠每月 50 份 10 頁的譜；教會其他 Worker 也在 Cloudflare，傾向用這個）、Google Cloud Run（免費額度夠用，但要綁信用卡）、Hugging Face Spaces（免費，但 48 小時沒人用會睡著）、一台一直開著的電腦
   - 那時在筆電（8 執行緒）實測：5 頁約 110 秒，記憶體最多約 1 GB
@@ -495,7 +497,7 @@ python staff2jianpu.py 輸入.pdf [-o 輸出.pdf] [--size 8] [--no-dots] [--voca
 | `tools/setup_scan_task.ps1` | 註冊掃描排隊處理的工作排程 |
 | `tests/scan_queue_test.py`、`tests/gas_mock.js` | 掃描排隊處理的測試：本機假的收件服務跑真的 `gas-scan/Code.js` |
 | `tests/transpose_test.py` | 移調的檢查：每個調號 × 升降 1～6 個半音，加上 `_test` 的原調譜，每個音都移對、沒有重升重降 |
-| `transpose2jianpu.py` | 移調模式的換調、排版（`jianpu=True` 時再寫簡譜）：`make()`（筆電，用 pip 的 Verovio）、`score_for_render()`＋`build_pdf()`（改錯音頁在瀏覽器裡用，排版交給 JS 的 Verovio）。最上面不 import verovio，瀏覽器裡才載得進去。命令列：`python transpose2jianpu.py 原調.musicxml --semis -1 -o 輸出.pdf`（加 `--no-jianpu` 只移調，跟網頁的移調一樣） |
+| `transpose2jianpu.py` | 移調模式的換調、排版（`jianpu=True` 時再寫簡譜）：`make()`（處理的電腦，用 pip 的 Verovio）、`score_for_render()`＋`build_pdf()`（改錯音頁在瀏覽器裡用，排版交給 JS 的 Verovio）。最上面不 import verovio，瀏覽器裡才載得進去。命令列：`python transpose2jianpu.py 原調.musicxml --semis -1 -o 輸出.pdf`（加 `--no-jianpu` 只移調，跟網頁的移調一樣） |
 | `omr_merge.py`、`homr_pages.py`、`requirements-homr.txt` | 兩個辨識程式合用：`recognize()` 跑 Audiveris、叫 `.venv-homr` 的 Python 跑 `homr_pages.py`，照試驗的 `dual.py` 合在一起。命令列：`python omr_merge.py 譜.pdf -o 資料夾`。`requirements-homr.txt` 是 `.venv-homr` 的套件版本 |
 | `edit.html`、`edit-worker.js` | 改錯音頁（從 `_test/移調試驗/改譜試作/edit.html` 改來）：用鑰匙向收件服務拿原調譜，點音改，「做新的譜」在瀏覽器裡做（`edit-worker.js` 跑 Pyodide） |
 
@@ -575,7 +577,7 @@ python tests/compare.py --values _test/原稿/測試-感謝譜.pdf _test/標準�
   - 讀 GitHub 的那一段（`GithubSource`）本機測不到：發 v1.10 之後再發下一版，確認裝了 v1.10 的電腦會自己更新
 - 改了 `transpose2jianpu.py` 的換調（`region_interval`、`plain_spelling`、`transpose_xml`）：跑 `tests/transpose_test.py`，每個調號 × 升降 1～6 個半音都換一次，`_test/移調試驗/MusicXML/Audiveris/` 的原調譜也全部換一次，檢查每個音剛好移對半音數、沒有重升重降（2026-12-09 63 份、91 萬個音都對）
 - 改了 `transpose2jianpu.py`、`omr_merge.py`：跑 `tests/scan_queue_test.py`（裡面有一份移調的工作，辨識攔掉、換調和寫簡譜是真的），再拿一份原調譜跑 `python transpose2jianpu.py <原調.musicxml> --semis -1 -o 輸出.pdf --no-jianpu`（網頁移調的做法；改到寫簡譜的部分再拿掉 `--no-jianpu`、加 `--color` 跑一次），每一頁都看過。改了 `omr_merge.py` 的合併：拿試驗的譜跑 `python omr_merge.py <PDF> -o <資料夾> --homr <.venv-homr 的 python>`，跟 `_test/移調試驗/MusicXML/合用/` 比（2026-12-09 輕聲盼望 1832 個音完全一樣）
-- 改錯音頁在本機測：`http://localhost:8765/edit.html?url=<同網站上的原調 MusicXML>`（例 `?url=_test/移調試驗/校對/輕聲盼望-原調.musicxml`，不連收件服務，當成降 1 個半音、不寫簡譜；要試別的，在主控台設 `S.meta.semis = 3` 再按做新的譜；要看舊連結寫簡譜的樣子，在主控台設 `S.meta.jianpu = undefined` 再按做新的譜）。要測鑰匙那條路：開假的收件服務（下一條），用 `tests/scan_queue_test.py` 的做法送一份移調的工作、回報完成，拿到鑰匙；先打開 `edit.html?x=1`（沒有 `#`，不會去拿譜），把送往 `script.google.com` 的請求改送到假的收件服務，再設 `#鑰匙`、呼叫 `loadScore()`。做出來的 PDF 跟筆電 `transpose2jianpu.py` 做的，每一頁的大小、畫的東西數量應該一樣（2026-12-09 兩份譜都一樣）
+- 改錯音頁在本機測：`http://localhost:8765/edit.html?url=<同網站上的原調 MusicXML>`（例 `?url=_test/移調試驗/校對/輕聲盼望-原調.musicxml`，不連收件服務，當成降 1 個半音、不寫簡譜；要試別的，在主控台設 `S.meta.semis = 3` 再按做新的譜；要看舊連結寫簡譜的樣子，在主控台設 `S.meta.jianpu = undefined` 再按做新的譜）。要測鑰匙那條路：開假的收件服務（下一條），用 `tests/scan_queue_test.py` 的做法送一份移調的工作、回報完成，拿到鑰匙；先打開 `edit.html?x=1`（沒有 `#`，不會去拿譜），把送往 `script.google.com` 的請求改送到假的收件服務，再設 `#鑰匙`、呼叫 `loadScore()`。做出來的 PDF 跟處理的電腦上 `transpose2jianpu.py` 做的，每一頁的大小、畫的東西數量應該一樣（2026-12-09 兩份譜都一樣）
 - 網頁的「掃描的譜」在本機測：另外開假的收件服務 `node tests/gas_mock.js gas-scan/Code.js 18733 <暫存資料夾>`，在瀏覽器把送往 `script.google.com` 的請求改送到 http://127.0.0.1:18733/ 。🚨 不要送到正式的收件服務，測試譜會存進教會雲端、還會發 LINE
 
 目前確認過結果一樣的環境：PyMuPDF 1.26.3（網頁版，本機 `.venv` 也是這版）、2.2（桌面版，`requirements.txt`）。換了其中一邊的版本，或改了讀譜的程式，兩個版本都要跑一次回歸測試：本機另外建一個裝 2.2 的 venv，用它的 python 跑 `tests/regress.py`。只跑一個版本看不出差別（以前就是這樣，兩邊結果從第一版起不一樣都沒發現，見「怎麼讀譜」的踩過的坑）

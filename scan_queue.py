@@ -116,8 +116,17 @@ def send_mail(to, subject, body, attach=None, attach_name=None):
         msg.add_attachment(attach, maintype="application", subtype="pdf", filename=attach_name)
     with smtplib.SMTP("smtp.gmail.com", 587, timeout=60) as smtp:
         smtp.starttls()
-        smtp.login(user, password)
+        gmail_login(smtp, user, password)
         smtp.send_message(msg)
+
+
+def gmail_login(smtp, user, password):
+    """登入 Gmail。帳號或應用程式密碼不對時，Gmail 回 535 就切斷連線，smtplib 接著換另一種方式登入才發現斷了，
+    丟出來的是「Connection unexpectedly closed」，看起來像連不到 Gmail：改成登入失敗"""
+    try:
+        smtp.login(user, password)
+    except smtplib.SMTPServerDisconnected:
+        raise smtplib.SMTPAuthenticationError(535, "登入時 Gmail 切斷連線，多半是帳號或應用程式密碼不對")
 
 
 def single_instance():
@@ -433,9 +442,9 @@ def cmd_setup_mail(args):
     try:
         with smtplib.SMTP("smtp.gmail.com", 587, timeout=30) as smtp:
             smtp.starttls()
-            smtp.login(user, password)
+            gmail_login(smtp, user, password)
     except smtplib.SMTPAuthenticationError:
-        print("登入失敗：帳號或應用程式密碼不對（要用應用程式密碼，不是登入 Gmail 的密碼）")
+        print("登入失敗：帳號或應用程式密碼不對（帳號要打完整的 …@gmail.com；密碼要用應用程式密碼，不是登入 Gmail 的密碼）")
         return 1
     except OSError as e:
         print(f"連不到 Gmail：{e}")

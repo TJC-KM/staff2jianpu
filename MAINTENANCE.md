@@ -142,7 +142,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 2026-12-03 負責人決定：不架伺服器、不走 IIS，「用我這台電腦處裡，但不走IIS，用每六小時排程執行」，同一天註冊排程時改成每 1 小時；回覆 Email、LINE「兩個都要」；每一份記在一份 Google 試算表，不把資訊塞在檔名。同一天改成標好的譜分兩份，負責人原話：「一份標記橘框(原本邏輯)，一份不要標記橘框，讓user印出來手動填寫」，所以信也兩封、LINE 也兩則。同一天把收件方式改成先選再填，負責人原話：「可能要明確一點Line或Email或都傳，用填名字感覺不夠明顯，容易讓user都填而收到兩份」。
 
 1. 網頁把 PDF 送到**掃描收件服務**（`gas-scan/Code.js`），原檔存到「02.詩譜/加工回覆區」，派工記錄加一列「待處理」。填了名字的，當場到小幫手的 Users 分頁找人，找不到就告訴使用者
-2. 處理的電腦的工作排程器每小時跑 `scan_queue.py run`：帶鑰匙向收件服務領最早的一份，用 Audiveris 辨識、`scan2jianpu.py` 標簡譜
+2. 處理的電腦的工作排程器每 15 分鐘跑 `scan_queue.py run`：帶鑰匙向收件服務領最早的一份，用 Audiveris 辨識、`scan2jianpu.py` 標簡譜
 3. 標好的譜有兩份，一起傳回收件服務：「原檔名-簡譜-橘框標記.pdf」（要核對的地方有橘色圈、橘色框）和「原檔名-簡譜-列印用.pdf」（沒有橘色記號，給人印出來手寫）。兩份都存到「加工回覆區」、開「知道連結的人可檢視」，派工記錄改成「完成」。要 LINE 回覆的，在小幫手試算表的 Schedule 分頁加兩列文字訊息（狀態 pending、人名欄留空），小幫手 30 分鐘內發出兩則下載連結。小幫手的程式不用改
 4. 要 Email 回覆的，處理的電腦用 Gmail 寄兩封，橘框標記、列印用各一封，各附一份（18 MB 以上只給連結），結果記到「Email 回覆」
 5. 標不出來（Audiveris 認不出、沒讀到人聲、出錯）記「失敗」，一樣用 LINE、Email 通知
@@ -158,7 +158,7 @@ repo 在 TJC-KM 底下，TJC-KM 是個人帳號，不是組織。🔧 在 repo �
 | Audiveris 🔧 | 處理的電腦要裝 Audiveris（見下面「掃描的譜（試作中）→ 準備」）。沒有安裝，是解開放在 `Downloads\audiveris-5.11.0\app\Audiveris\`（2026-12-03 筆電、2026-12-16 現在這台都這樣放），不要刪。排程腳本會依序找環境變數 `AUDIVERIS`、預設安裝位置、下載資料夾裡的 `audiveris-*`，也可以用 `-Audiveris` 指定；手動跑 `scan_queue.py run`、`check` 時加 `--audiveris <路徑>` | 找不到 → 紀錄檔寫「找不到 Audiveris，這次不領工作」，譜一直「待處理」，使用者那邊**靜默**等不到 |
 | 排程專用的資料夾 🔧 | 處理的電腦也用來改程式、跑測試，所以排程不跑開發用的資料夾，另外 clone 一份 `09.Staff2Jianpu-queue`（跟開發用的 `09.Staff2Jianpu` 放在同一層；2026-12-16 負責人決定）。程式推上 GitHub 之後，在這份 `git pull`，下一次排程才用新版。這份的推送關掉了（push 網址設成「不能從排程資料夾推送」），不要在這裡改程式 | 推上去了沒 pull → 排程還是跑舊版（**靜默**）。排程跑開發用的資料夾 → 改到一半、跑測試把程式暫時換掉（`git stash`）時剛好排程，就用到不完整的程式 |
 | Python 套件 | 排程資料夾的 `.venv`，套件版本跟開發用的一樣（用開發那份的 `pip freeze` 裝：PyMuPDF 1.26.3、verovio 6.4.1、keyring，不用 velopack）。keyring 只有處理的電腦要，不放進 `requirements.txt`（那是桌面版打包用的） | `scan_queue.py` 打不開 |
-| 排程 🔧 | 工作排程器「Staff2Jianpu_ScanQueue」，用 `tools/setup_scan_task.ps1` 註冊：預設每 1 小時（`-Hours 6` 改成每 6 小時，`-Remove` 拿掉），錯過的開機後補跑，要登入這個 Windows 帳號才會跑（重開機後要有人登入；建議打開 Windows「設定 → 帳戶 → 登入選項」的「更新或重新啟動後，使用我的登入資訊自動完成設定」，更新重開後會自己登入再鎖住螢幕）。Audiveris 的位置寫在排程的參數裡，Audiveris 搬家、換版本要重跑一次腳本。跑的時候不會跳出視窗：Python 用 pythonw，Audiveris.exe 是主控台程式，用不開視窗的方式啟動（`run_audiveris` 的 `CREATE_NO_WINDOW`） | 沒註冊或被停用 → 沒人處理，譜一直「待處理」（**靜默**）。重開機（Windows 更新、停電）後沒人登入 → 一樣不跑（**靜默**） |
+| 排程 🔧 | 工作排程器「Staff2Jianpu_ScanQueue」，用 `tools/setup_scan_task.ps1` 註冊：預設每 15 分鐘（2026-12-16 搬到不關機的電腦後負責人改的，原本每 1 小時；`-Minutes 30`、`-Hours 6` 可以改，`-Remove` 拿掉），錯過的開機後補跑，要登入這個 Windows 帳號才會跑（重開機後要有人登入；建議打開 Windows「設定 → 帳戶 → 登入選項」的「更新或重新啟動後，使用我的登入資訊自動完成設定」，更新重開後會自己登入再鎖住螢幕）。Audiveris 的位置寫在排程的參數裡，Audiveris 搬家、換版本要重跑一次腳本。跑的時候不會跳出視窗：Python 用 pythonw，Audiveris.exe 是主控台程式，用不開視窗的方式啟動（`run_audiveris` 的 `CREATE_NO_WINDOW`） | 沒註冊或被停用 → 沒人處理，譜一直「待處理」（**靜默**）。重開機（Windows 更新、停電）後沒人登入 → 一樣不跑（**靜默**） |
 | 寄信帳號 🔧 | 負責人的個人 Gmail，跟電池監控專案（BatteryMonitor）同一個帳號、同一組應用程式密碼（2026-12-03 負責人決定）。電池專案以後可能不在了，這組密碼照樣給這裡用，不另外新增一組（2026-12-16 負責人決定）。收件人看得到這個 Gmail 地址，回信會回到負責人的信箱。用 `scan_queue.py setup-mail --from-json <電池專案的 email_config.json>` 匯入；要換別的帳號：帳號開兩步驟驗證，到 Google 帳戶「安全性 → 應用程式密碼」產生一組，跑 `setup-mail` 手動輸入。兩種都會先試登入才存。🚨 帳號或應用程式密碼打錯時，`setup-mail` 會說「連不到 Gmail：Connection unexpectedly closed」，不是網路問題（Gmail 回了密碼不對就切斷連線，程式再換一種方式登入時才發現斷線；2026-12-16 換電腦時遇到）：帳號要打完整的 `@gmail.com`、密碼要用應用程式密碼 | 沒設定 → 「Email 回覆」寫「寄信失敗…」，LINE 照常。🚨 在 Google 帳戶撤銷這組應用程式密碼 → 這裡和電池專案**一起**寄不出去 |
 | 鑰匙、密碼存哪 | 這台電腦的 Windows 認證管理員，名稱 `staff2jianpu-scan`（url、key、smtp_user、smtp_pass），不寫進任何檔案 | 換電腦要重新設定（見下面） |
 | 上限 | 每人每天 3 份、全部每天 20 份、一份 20 MB（`gas-scan/Code.js` 最上面的常數）；一次排程最多處理 10 份（`--max`） | 超過的當場告訴使用者，不收 |
